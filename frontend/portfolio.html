@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Portfolio — FreelanceHub</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="vendor/socket.io.min.js"></script>
+  <script src="app.js"></script>
+</head>
+<body>
+<script>
+FH.page({ nav: "browse", title: "Portfolio" }, async (el, me) => {
+  const id = Number(FH.qs("id")) || me.id;
+  const [u, pf, rs] = await Promise.all([FH.api("/api/users/" + id), FH.api("/api/portfolio?user=" + id), FH.api(`/api/users/${id}/resume`)]);
+  const user = u.user, own = id === me.id;
+  const skills = String(user.skills || "").split(",").map(s => s.trim()).filter(Boolean);
+  el.innerHTML = `
+    <div class="card"><div class="pub-head">${FH.avatar(user.name, "lg")}
+      <div class="grow"><h2>${FH.esc(user.name)}</h2><p style="margin:2px 0 8px;color:var(--muted)">${FH.esc(user.headline || user.company || "")}</p><div>${FH.chips(user.skills)}</div>
+        ${user.rate ? `<p style="margin:8px 0 0"><b>₹${Number(user.rate).toLocaleString("en-IN")}</b>/hr</p>` : ""}</div>
+      <div class="req-actions" style="flex-direction:column;align-items:stretch;min-width:190px">
+        ${rs.exists ? (rs.allowed ? `<button class="btn btn-primary" id="viewRs">View resume</button>` : `<div class="locked">Resume is shared once you request/accept each other</div>`) : `<div class="locked">No resume uploaded</div>`}
+        ${own ? `<a class="btn btn-ghost" href="resume.html#portfolio">Edit portfolio</a>` : u.full ? `<a class="btn btn-ghost" href="chat.html?with=${id}">Message</a>` : ""}</div></div>
+      ${rs.allowed && rs.resume && rs.resume.years ? `<p style="margin:14px 0 0;color:var(--muted);font-size:13px">≈${rs.resume.years} years of experience (${FH.esc(rs.resume.years_note)})</p>` : ""}</div>
+    <div class="page-head" style="margin:24px 0 14px"><h2 style="font-size:20px">Portfolio (${pf.items.length})</h2></div>
+    ${pf.items.length ? `<div class="pf-grid">${pf.items.map(i => FH.portfolioCard(i, false)).join("")}</div>` : `<div class="card empty">${own ? "You haven't added portfolio projects yet." : "No portfolio projects yet."}${own ? `<br><br><a class="btn btn-primary" href="resume.html#portfolio">Add projects</a>` : ""}</div>`}`;
+  FH.bindGallery(el);
+  const v = FH.$("#viewRs"); if (v) v.onclick = () => FH.resumeViewer(id, user.name);
+});
+
+</script>
+</body>
+</html>

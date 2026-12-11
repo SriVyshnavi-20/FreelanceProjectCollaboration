@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Tools — FreelanceHub</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="vendor/socket.io.min.js"></script>
+  <script src="app.js"></script>
+</head>
+<body>
+<script>
+FH.page({ nav: "ai", title: "AI Tools" }, async (el) => {
+  el.innerHTML = `
+    <div class="page-head"><div><h2>AI project tools</h2><p>Explainable AI: every score shows <i>why</i>. Works on real FreelanceHub members and projects.</p></div></div>
+    <div class="tool-grid">
+      <div class="card">
+        <h3>AI freelancer matching</h3><p style="color:var(--muted);margin:4px 0 14px">Enter the skills you need — we rank real members by skills, profile similarity, rate and track record.</p>
+        <form id="mf">
+          <div class="field"><label>Required skills <small>comma separated</small></label><input id="mSkills" value="Python, Flask, JavaScript" required></div>
+          <div class="field"><label>Short description <small>optional — improves similarity</small></label><input id="mDesc" placeholder="e.g. e-commerce site with payments"></div>
+          <div class="form-row"><div class="field"><label>Experience</label><select id="mExp"><option value="any">Any</option><option value="beginner">Beginner</option><option value="intermediate">Intermediate</option><option value="expert">Expert</option></select></div>
+          <div class="field"><label>Budget (₹)</label><input id="mBud" type="number" min="0" value="50000"></div></div>
+          <button class="btn btn-ai btn-block">Find matching freelancers</button></form><div id="mOut"></div>
+      </div>
+      <div class="card">
+        <h3>Proposal & requirement analysis</h3><p style="color:var(--muted);margin:4px 0 14px">Paste requirements and a proposal to see coverage, strengths, concerns and price fit.</p>
+        <form id="pf">
+          <div class="field"><label>Project requirements</label><textarea id="pReq" rows="3" required>Build a responsive web application using Python Flask and JavaScript. Include user authentication, dashboard, API integration and testing.</textarea></div>
+          <div class="field"><label>Freelancer proposal</label><textarea id="pProp" rows="3" required>I have 4 years of experience with Python and Flask. I can build the backend APIs, create a responsive JavaScript interface and implement authentication, with weekly updates. Estimated 4 weeks.</textarea></div>
+          <div class="form-row"><div class="field"><label>Project budget (₹)</label><input id="pBud" type="number" min="0" value="60000"></div><div class="field"><label>Proposed price (₹)</label><input id="pBid" type="number" min="0" value="55000"></div></div>
+          <button class="btn btn-ai btn-block">Analyze proposal</button></form><div id="pOut"></div>
+      </div>
+      <div class="card wide">
+        <h3>AI budget estimation</h3><p style="color:var(--muted);margin:4px 0 14px">Describe the project — AI detects complexity, suggests duration and gives a cost breakdown.</p>
+        <form id="bf"><div class="form-row">
+          <div class="field"><label>Category</label><select id="bCat"><option value="web">Web development</option><option value="mobile">Mobile app</option><option value="design">UI/UX design</option><option value="data">Data & AI</option><option value="content">Content writing</option></select></div>
+          <div class="field"><label>Complexity</label><select id="bCx"><option value="auto">Auto-detect from description</option><option value="simple">Simple</option><option value="medium">Medium</option><option value="complex">Complex</option></select></div></div>
+          <div class="field"><label>Project description</label><textarea id="bDesc" rows="3" placeholder="e.g. E-commerce website with login, payment gateway, admin dashboard and order tracking"></textarea></div>
+          <div class="form-row"><div class="field"><label>Duration (weeks) <small>blank = AI suggests</small></label><input id="bWk" type="number" min="1" max="52"></div>
+          <div class="field"><label>Team members</label><input id="bTm" type="number" min="1" max="20" value="1"></div></div>
+          <button class="btn btn-ai">Estimate budget</button></form><div id="bOut"></div>
+      </div>
+    </div>`;
+  const post = (p, body) => FH.api(p, { method: "POST", body });
+  const fail = (o, e) => (FH.$(o).innerHTML = `<div class="form-error" style="margin-top:12px">${FH.esc(e.message)}</div>`);
+  const busy = (form, on) => { const b = FH.$("button", form); b.disabled = on; };
+  FH.$("#mf").onsubmit = async (e) => { e.preventDefault(); busy(e.target, 1); try {
+    const d = await post("/api/ai/match", { skills: FH.$("#mSkills").value, experience: FH.$("#mExp").value, budget: FH.$("#mBud").value, description: FH.$("#mDesc").value });
+    FH.$("#mOut").innerHTML = d.matches.map(m => `<div class="match-card">${FH.ring(m.score)}<div class="grow">
+        <div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><strong>${FH.esc(m.name)}</strong>${m.real ? `<span class="badge open">Member</span>` : `<span class="badge pending">Sample</span>`}</div>
+        <small style="color:var(--muted)">${FH.esc(m.title)}${m.rate ? " · ₹" + m.rate + "/hr" : ""}</small><div style="margin-top:4px">${m.matched.map(s => `<span class="chip">${FH.esc(s)}</span>`).join("")}</div>
+        <small style="color:var(--muted)">${FH.esc(m.reasons[0] || "")}</small>${m.id ? `<div style="margin-top:6px"><button class="btn btn-ghost btn-sm" data-prof="${m.id}">View profile</button></div>` : ""}</div></div>`).join("") || `<div class="empty">No matches. Try broader skills.</div>`;
+    FH.$$("[data-prof]").forEach(b => b.onclick = () => FH.profileModal(b.dataset.prof));
+  } catch (x) { fail("#mOut", x); } busy(e.target, 0); };
+  FH.$("#pf").onsubmit = async (e) => { e.preventDefault(); busy(e.target, 1); try {
+    FH.$("#pOut").innerHTML = FH.analysisHTML(await post("/api/ai/analyze-proposal", { requirements: FH.$("#pReq").value, proposal: FH.$("#pProp").value, budget: FH.$("#pBud").value, bid: FH.$("#pBid").value }));
+  } catch (x) { fail("#pOut", x); } busy(e.target, 0); };
+  FH.$("#bf").onsubmit = async (e) => { e.preventDefault(); busy(e.target, 1); try {
+    FH.$("#bOut").innerHTML = FH.estimateHTML(await post("/api/ai/estimate-budget", { category: FH.$("#bCat").value, complexity: FH.$("#bCx").value, weeks: FH.$("#bWk").value, team_size: FH.$("#bTm").value, description: FH.$("#bDesc").value }));
+  } catch (x) { fail("#bOut", x); } busy(e.target, 0); };
+});
+
+</script>
+</body>
+</html>

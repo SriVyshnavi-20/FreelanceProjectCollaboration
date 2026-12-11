@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Video call — FreelanceHub</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="vendor/socket.io.min.js"></script>
+  <script src="app.js"></script>
+</head>
+<body class="call">
+<div class="call-stage">
+  <div class="call-top">
+    <div id="peerAvatar"></div>
+    <div><strong id="peerName">Video call</strong><small id="status">Connecting…</small></div>
+  </div>
+  <div class="remote-wrap">
+    <video id="remoteVideo" autoplay playsinline></video>
+    <div class="waiting" id="waiting">
+      <div id="waitAvatar"></div>
+      <h2 id="waitTitle">Calling…</h2>
+      <p id="waitText">Waiting for them to join</p>
+    </div>
+  </div>
+  <div class="local-wrap"><video id="localVideo" autoplay playsinline muted></video></div>
+  <div class="call-note" id="note" hidden></div>
+  <div class="share-banner" id="shareBanner" hidden></div>
+  <div class="peer-flags" id="peerFlags"></div>
+  <div class="call-controls">
+    <button class="ctl" id="micBtn" title="Mute / unmute"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg></button>
+    <button class="ctl" id="camBtn" title="Camera on / off"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M22 8l-6 4 6 4z"/></svg></button>
+    <button class="ctl" id="shareBtn" title="Share your screen"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></button>
+    <button class="ctl" id="fsBtn" title="Full screen"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
+    <button class="ctl end" id="endBtn" title="End call"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z" transform="rotate(135 12 12)"/></svg></button>
+  </div>
+</div>
+<script>
+(async function () {
+  const $ = (id) => document.getElementById(id);
+  if (!FH.token()) { location.href = "login.html"; return; }
+  const peerId = Number(FH.qs("with"));
+  const room = FH.qs("room");
+  const isCaller = FH.qs("caller") === "1";
+  if (!peerId || !room) { location.href = "chat.html"; return; }
+  const backToChat = () => (location.href = "chat.html?with=" + peerId);
+
+  let peerName = "…";
+  try {
+    const { user } = await FH.api("/api/users/" + peerId);
+    peerName = user.name;
+    $("peerName").textContent = user.name;
+    $("peerAvatar").innerHTML = FH.avatar(user.name);
+    $("waitAvatar").innerHTML = FH.avatar(user.name);
+    $("waitTitle").textContent = isCaller ? "Calling " + user.name + "…" : "Connecting to " + user.name + "…";
+  } catch (e) { backToChat(); return; }
+  $("waitText").textContent = isCaller ? "Ringing — waiting for them to accept" : "Setting up the call";
+
+  const socket = FH.connectSocket();
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }] });
+  let local = null, role = null, peerSid = null, ended = false, timer = null, pendingIce = [], secs = 0;
+
+  /* ----- media ----- */
+  async function getMedia() {
+    for (const c of [{ video: true, audio: true }, { video: false, audio: true }]) {
+      try { return await navigator.mediaDevices.getUserMedia(c); } catch (e) { /* try next */ }
+    }
+    return null;
+  }
+  local = await getMedia();
+  if (local) {
+    $("localVideo").srcObject = local;
+    local.getTracks().forEach((t) => pc.addTrack(t, local));
+    if (!local.getVideoTracks().length) $("camBtn").classList.add("off");
+  } else {
+    $("note").textContent = "Camera / microphone not available — you can still see and hear the other person.";
+    $("note").hidden = false;
+  }
+  // Always have a video sender so screen sharing can start even without a camera (no renegotiation needed)
+  let videoSender = pc.getSenders().find((x) => x.track && x.track.kind === "video");
+  if (!videoSender) videoSender = pc.addTransceiver("video", { direction: "sendrecv" }).sender;
+  if (!local || !local.getAudioTracks().length) pc.addTransceiver("audio", { direction: "recvonly" });
+  let camTrack = local && local.getVideoTracks()[0] || null;
+  let screenStream = null;
+
+  /* ----- peer connection ----- */
+  pc.ontrack = (e) => {
+    $("remoteVideo").srcObject = e.streams[0];
+    $("waiting").hidden = true;
+  };
+  pc.onicecandidate = (e) => { if (e.candidate && peerSid) socket.emit("ice-candidate", { room, target: peerSid, candidate: e.candidate }); };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === "connected") {
+      $("status").textContent = "Connected · 00:00";
+      $("waiting").hidden = true;
+      if (!timer) timer = setInterval(() => {
+        secs++;
+        $("status").textContent = "Connected · " + String(Math.floor(secs / 60)).padStart(2, "0") + ":" + String(secs % 60).padStart(2, "0");
+      }, 1000);
+    }
+    if (["failed", "disconnected"].includes(pc.connectionState)) $("status").textContent = "Connection problem…";
+  };
+
+  async function flushIce() {
+    for (const c of pendingIce) { try { await pc.addIceCandidate(c); } catch (e) {} }
+    pendingIce = [];
+  }
+
+  function finish(message) {
+    if (ended) return;
+    ended = true;
+    if (timer) clearInterval(timer);
+    if (local) local.getTracks().forEach((t) => t.stop());
+    if (screenStream) screenStream.getTracks().forEach((t) => t.stop());
+    try { pc.close(); } catch (e) {}
+    $("waiting").hidden = false;
+    $("waitAvatar").innerHTML = FH.avatar(peerName);
+    $("waitTitle").textContent = message;
+    $("waitText").innerHTML = '<a class="btn btn-primary" href="chat.html?with=' + peerId + '">Back to chat</a>';
+    $("status").textContent = "Call ended";
+    document.querySelector(".call-controls").hidden = true;
+    document.querySelector(".local-wrap").hidden = true;
+    $("shareBanner").hidden = true; $("peerFlags").innerHTML = "";
+  }
+
+  /* ----- signalling ----- */
+  socket.on("room-joined", (d) => { role = d.role; });
+  socket.on("room-error", (d) => finish(d.message));
+  socket.on("room-full", (d) => finish(d.message));
+  socket.on("user-joined", async ({ sid }) => {
+    peerSid = sid;
+    $("waitTitle").textContent = "Connecting…";
+    $("waitText").textContent = "Setting up secure video";
+    if (role === "caller") {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      socket.emit("offer", { room, target: sid, offer });
+    }
+  });
+  socket.on("offer", async ({ offer, sender }) => {
+    peerSid = sender;
+    await pc.setRemoteDescription(offer);
+    await flushIce();
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    socket.emit("answer", { room, target: sender, answer });
+  });
+  socket.on("answer", async ({ answer }) => { await pc.setRemoteDescription(answer); await flushIce(); });
+  socket.on("ice-candidate", async ({ candidate }) => {
+    if (pc.remoteDescription) { try { await pc.addIceCandidate(candidate); } catch (e) {} } else pendingIce.push(candidate);
+  });
+  socket.on("call-state", (st) => {
+    const rv = $("remoteVideo");
+    $("shareBanner").hidden = !st.sharing;
+    $("shareBanner").textContent = "" + peerName + " is sharing their screen";
+    rv.classList.toggle("contain", !!st.sharing);
+    $("peerFlags").innerHTML = (st.mic === false ? "<span>" + peerName + " is muted</span>" : "") + (st.cam === false && !st.sharing ? "<span>camera off</span>" : "");
+  });
+  socket.on("call-declined", () => finish(peerName + " declined the call"));
+  socket.on("call-ended", () => finish(peerName + " ended the call"));
+  socket.on("user-left", () => { if (!ended) finish(peerName + " left the call"); });
+
+  const join = () => socket.emit("join-room", { room });
+  socket.connected ? join() : socket.on("connect", join);
+
+  /* ----- controls ----- */
+  const sendState = () => {
+    if (!peerSid) return;
+    const a = local && local.getAudioTracks()[0];
+    socket.emit("call-state", { room, target: peerSid, sharing: !!screenStream, mic: a ? a.enabled : false,
+                                cam: !!(camTrack && camTrack.enabled) });
+  };
+  pc.addEventListener("connectionstatechange", () => { if (pc.connectionState === "connected") sendState(); });
+  $("micBtn").onclick = () => {
+    if (!local) return;
+    const t = local.getAudioTracks()[0]; if (!t) return;
+    t.enabled = !t.enabled; $("micBtn").classList.toggle("off", !t.enabled); sendState();
+  };
+  $("camBtn").onclick = () => {
+    if (!camTrack) return;
+    camTrack.enabled = !camTrack.enabled; $("camBtn").classList.toggle("off", !camTrack.enabled); sendState();
+  };
+
+  /* ----- screen sharing ----- */
+  async function stopShare() {
+    if (!screenStream) return;
+    screenStream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+    screenStream = null;
+    await videoSender.replaceTrack(camTrack);                  // back to the camera (or nothing)
+    $("localVideo").srcObject = local;
+    $("localVideo").classList.remove("screen");
+    $("shareBtn").classList.remove("on");
+    $("note").hidden = true;
+    sendState();
+  }
+  async function startShare() {
+    try {
+      screenStream = await navigator.mediaDevices.getDisplayMedia({ video: { cursor: "always" }, audio: false });
+    } catch (e) { screenStream = null; return; }              // user cancelled the picker
+    const track = screenStream.getVideoTracks()[0];
+    track.onended = stopShare;                                   // browser's own "Stop sharing" bar
+    await videoSender.replaceTrack(track);
+    $("localVideo").srcObject = screenStream;
+    $("localVideo").classList.add("screen");
+    $("shareBtn").classList.add("on");
+    $("note").textContent = "You are sharing your screen"; $("note").hidden = false;
+    sendState();
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) $("shareBtn").hidden = true;
+  $("shareBtn").onclick = () => (screenStream ? stopShare() : startShare());
+  $("fsBtn").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
+  $("endBtn").onclick = () => {
+    if (!peerSid && isCaller) socket.emit("call-cancel", { to: peerId });   // hang up before they answered
+    socket.emit("end-call", { room });
+    socket.emit("leave-call");
+    finish("You ended the call");
+    setTimeout(backToChat, 600);
+  };
+  window.addEventListener("beforeunload", () => { socket.emit("leave-call"); });
+})();
+</script>
+</body>
+</html>

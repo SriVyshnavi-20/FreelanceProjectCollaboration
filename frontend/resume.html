@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Resume & Portfolio — FreelanceHub</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="vendor/socket.io.min.js"></script>
+  <script src="app.js"></script>
+</head>
+<body>
+<script>
+FH.page({ nav: "resume", title: "Resume & Portfolio" }, async (el, me) => {
+  let tab = (location.hash || "#resume").slice(1);
+  let R = null, items = [];
+  const bytes = (n) => n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB";
+  const profileSkills = () => new Set(String(FH.user().skills || "").toLowerCase().split(",").map(s => s.trim()).filter(Boolean));
+
+  el.innerHTML = `
+    <div class="page-head"><div><h2>Resume &amp; portfolio</h2><p>Upload your resume, showcase your work and let AI find the skills you have — and the ones that would win you more projects.</p></div>
+      <a class="btn btn-ghost" href="portfolio.html?id=${me.id}">See how clients view me</a></div>
+    <div class="tabs" id="tabs">${[["resume", "Resume"], ["portfolio", "Portfolio"], ["insights", "Skill insights"]].map(([id, l]) => `<button class="tab" data-tab="${id}">${l}</button>`).join("")}</div>
+    <div id="pane"></div>`;
+  const show = () => { FH.$$(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === tab)); ({ resume: resumeTab, portfolio: portfolioTab, insights: insightsTab }[tab] || resumeTab)(); };
+  FH.$$(".tab").forEach(b => b.onclick = () => { tab = b.dataset.tab; location.hash = tab; show(); });
+
+  /* ================= RESUME ================= */
+  async function loadResume() { R = (await FH.api("/api/resume")).resume; }
+  async function uploadResume(file) {
+    if (!/\.pdf$/i.test(file.name)) return FH.toast("PDF only", "Please choose a .pdf resume.", "err");
+    const fd = new FormData(); fd.append("file", file);
+    FH.toast("Analysing your resume…", file.name);
+    try {
+      const res = await fetch("/api/resume", { method: "POST", headers: { Authorization: "Bearer " + FH.token() }, body: fd });
+      const d = await res.json(); if (!res.ok) throw new Error(d.error || "Upload failed");
+      R = d.resume; FH.toast("Resume analysed ", `${R.skills.length} skills found`, "ok"); resumeTab();
+    } catch (e) { FH.toast("Upload failed", e.message, "err"); }
+  }
+  function dropzone() {
+    return `<div class="dropzone" id="dz"><input type="file" id="fin" accept="application/pdf,.pdf" hidden><div class="dz-big"></div>
+      <strong>${R ? "Drop a new PDF to replace your resume" : "Drop your resume (PDF) here or click to upload"}</strong><small>Max 10 MB · text-based PDF · AI reads the skills, experience and sections</small></div>`;
+  }
+  function bindDrop() {
+    const dz = FH.$("#dz"), fin = FH.$("#fin"); if (!dz) return;
+    dz.onclick = () => fin.click(); fin.onchange = () => fin.files[0] && uploadResume(fin.files[0]);
+    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("over"); }; dz.ondragleave = () => dz.classList.remove("over");
+    dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove("over"); if (e.dataTransfer.files[0]) uploadResume(e.dataTransfer.files[0]); };
+  }
+  async function resumeTab() {
+    const pane = FH.$("#pane");
+    if (R === null) await loadResume();
+    if (!R) {
+      pane.innerHTML = `${dropzone()}<div class="card"><h3>What you get</h3><div class="grid-3" style="gap:14px">
+        <div><b>Skill extraction</b><p style="color:var(--muted);margin:4px 0 0">AI finds your skills, tools and experience from the PDF.</p></div>
+        <div><b>Project matching</b><p style="color:var(--muted);margin:4px 0 0">Your resume improves your match score on every project.</p></div>
+        <div><b>Learn-next advice</b><p style="color:var(--muted);margin:4px 0 0">See the missing skills that unlock the most open projects.</p></div></div></div>`;
+      return bindDrop();
+    }
+    const a = R.analysis, have = profileSkills();
+    const fresh = R.skills.filter(s => !have.has(s.skill) && !have.has((s.pretty || "").toLowerCase()) );
+    pane.innerHTML = `
+      <div class="card"><div class="resume-top"><div class="f-ico">PDF</div>
+        <div class="grow"><strong>${FH.esc(R.filename)}</strong><small>${R.pages} page(s) · ${bytes(R.size)} · uploaded ${FH.ago(R.uploaded_at)} · stored encrypted</small>
+          <small>Visible to clients whose projects you request, and to accepted collaborators.</small></div>
+        <div class="req-actions"><button class="btn btn-primary btn-sm" id="prev">Preview</button><button class="btn btn-ghost btn-sm" id="dl">Download</button><button class="btn btn-danger btn-sm" id="rm">Remove</button></div></div></div>
+      <div style="height:16px"></div>${dropzone()}
+      <div class="ov-grid">
+        <div class="card"><h3>AI resume analysis</h3>
+          <div class="prog-row">${FH.ring(a.score, a.label)}<div class="prog-stats"><div><b>${a.years ?? "—"}</b><span>years exp.${a.years_note ? " · " + a.years_note : ""}</span></div><div><b>${a.word_count}</b><span>words</span></div><div><b>${a.metrics}</b><span>measurable results</span></div></div></div>
+          <h5 class="mini">Sections found</h5><div class="check-list">${Object.entries(a.sections).map(([k, v]) => `<span class="${v ? "yes" : "no"}">${k[0].toUpperCase() + k.slice(1)}</span>`).join("")}</div>
+          <h5 class="mini">Contact & links</h5><div class="check-list">${[["email", "Email"], ["phone", "Phone"], ["github", "GitHub"], ["linkedin", "LinkedIn"]].map(([k, l]) => `<span class="${a.contact[k] ? "yes" : "no"}">${l}</span>`).join("")}</div></div>
+        <div class="card"><h3>How to improve it</h3>${a.tips.length ? `<ul class="tips">${a.tips.map(t => `<li>${FH.esc(t)}</li>`).join("")}</ul>` : `<div class="empty" style="padding:20px">Looks great — no suggestions.</div>`}</div></div>
+      <div class="card"><div class="ai-head"><h3 style="margin:0">Skills AI found (${R.skills.length})</h3>
+        ${fresh.length ? `<button class="btn btn-ai btn-sm" id="addSk">＋ Add ${fresh.length} new skill(s) to my profile</button>` : `<span class="badge open">All skills are on your profile</span>`}</div>
+        <p style="color:var(--muted);margin:6px 0 14px;font-size:13px">Green chips are not on your profile yet. Skills from your portfolio tags are included.</p>
+        ${R.skills.length ? FH.skillGroups(R.skills.map(s => ({ ...s, pretty: prettyName(s.skill) })), s => fresh.some(f => f.skill === s.skill) ? "new" : "") : `<div class="empty" style="padding:16px">No known skills were detected. Try adding a skills section.</div>`}</div>`;
+    bindDrop();
+    FH.$("#prev").onclick = () => FH.resumeViewer(me.id, me.name);
+    FH.$("#dl").onclick = async () => { try { FH.saveBlob(await FH.fetchBlob(`/api/users/${me.id}/resume/file?download=1`), R.filename); } catch (e) { FH.toast("Download failed", e.message, "err"); } };
+    FH.$("#rm").onclick = async () => { if (!confirm("Remove your resume?")) return; await FH.api("/api/resume", { method: "DELETE" }); R = false; resumeTab(); };
+    const add = FH.$("#addSk");
+    if (add) add.onclick = async () => {
+      const d = await FH.api("/api/me/resume/apply-skills", { method: "POST", body: { skills: fresh.map(f => f.skill) } });
+      const u = FH.user(); u.skills = d.skills; localStorage.setItem("fh_user", JSON.stringify(u)); FH.toast("Profile updated ", "Skills added — your match scores will improve.", "ok"); resumeTab();
+    };
+  }
+  const prettyName = FH.pretty;
+
+  /* ================= PORTFOLIO ================= */
+  async function portfolioTab() {
+    const pane = FH.$("#pane");
+    items = (await FH.api("/api/portfolio")).items;
+    pane.innerHTML = `<div class="page-head" style="margin-bottom:14px"><div><h3 style="font-size:18px">My portfolio (${items.length})</h3><small style="color:var(--muted)">Visible to every FreelanceHub member — add screenshots and links to win trust.</small></div><button class="btn btn-primary" id="addPf">+ Add project</button></div>
+      ${items.length ? `<div class="pf-grid">${items.map(i => FH.portfolioCard(i, true)).join("")}</div>` : `<div class="card empty">Your portfolio is empty.<br>Add projects with screenshots, a GitHub link and the technologies you used.<br><br><button class="btn btn-primary" id="addPf2">Add your first project</button></div>`}`;
+    FH.bindGallery(pane);
+    const open = () => pfModal(); FH.$("#addPf").onclick = open; const b2 = FH.$("#addPf2"); if (b2) b2.onclick = open;
+    FH.$$("[data-edit]").forEach(b => b.onclick = () => pfModal(items.find(i => i.id === Number(b.dataset.edit))));
+    FH.$$("[data-del]").forEach(b => b.onclick = async () => { if (!confirm("Delete this portfolio project?")) return; await FH.api(`/api/portfolio/${b.dataset.del}`, { method: "DELETE" }); R = null; portfolioTab(); });
+  }
+  function pfModal(it) {
+    const m = FH.modal(`<button class="modal-close" aria-label="Close">✕</button><h2>${it ? "Edit project" : "Add portfolio project"}</h2><p class="sub">Showcase real work. Technologies you list here are counted as your skills.</p>
+      <div class="form-error" id="perr" hidden></div>
+      <div class="field"><label>Project title</label><input id="pt" maxlength="120" value="${FH.esc(it ? it.title : "")}" placeholder="e.g. Online bookstore"></div>
+      <div class="field"><label>Description</label><textarea id="pd" rows="3" placeholder="What does it do, what was your role, what were the results?">${FH.esc(it ? it.description : "")}</textarea></div>
+      <div class="form-row"><div class="field"><label>GitHub link</label><input id="pg" value="${FH.esc(it ? it.github_url : "")}" placeholder="https://github.com/you/repo"></div>
+        <div class="field"><label>Live project link <small>optional</small></label><input id="pu" value="${FH.esc(it ? it.project_url : "")}" placeholder="https://…"></div></div>
+      <div class="field"><label>Technologies <small>comma separated</small></label><input id="ptg" value="${FH.esc(it ? it.tags : "")}" placeholder="Python, Flask, React"></div>
+      <div class="field"><label>Screenshots <small>PNG / JPG / GIF / WebP · up to 4 · 3 MB each</small></label>
+        ${it && it.images.length ? `<div class="existing-imgs">${it.images.map(im => `<span class="ex"><img src="${FH.esc(im.url)}" alt=""><button data-rmimg="${im.id}" title="Remove">✕</button></span>`).join("")}</div>` : ""}
+        <input type="file" id="pi" accept="image/png,image/jpeg,image/gif,image/webp" multiple><div class="img-previews" id="pv"></div></div>
+      <button class="btn btn-primary btn-block" id="psave" style="padding:12px">${it ? "Save changes" : "Add to portfolio"}</button>`);
+    const q = (s) => FH.$(s, m.el);
+    q("#pi").onchange = () => { q("#pv").innerHTML = ""; [...q("#pi").files].slice(0, 4).forEach(f => { const i = document.createElement("img"); i.src = URL.createObjectURL(f); q("#pv").appendChild(i); }); };
+    FH.$$("[data-rmimg]", m.el).forEach(b => b.onclick = async () => { await FH.api(`/api/portfolio-image/${b.dataset.rmimg}`, { method: "DELETE" }); b.closest(".ex").remove(); it.images = it.images.filter(x => x.id !== Number(b.dataset.rmimg)); });
+    q("#psave").onclick = async () => {
+      const fd = new FormData(); fd.append("title", q("#pt").value); fd.append("description", q("#pd").value); fd.append("github_url", q("#pg").value); fd.append("project_url", q("#pu").value); fd.append("tags", q("#ptg").value);
+      [...q("#pi").files].forEach(f => fd.append("images", f));
+      q("#psave").disabled = true;
+      try {
+        const res = await fetch(it ? `/api/portfolio/${it.id}` : "/api/portfolio", { method: "POST", headers: { Authorization: "Bearer " + FH.token() }, body: fd });
+        const d = await res.json(); if (!res.ok) throw new Error(d.error || "Could not save");
+        m.close(); if (d.warning) FH.toast("Saved with a note", d.warning, "err"); else FH.toast("Portfolio updated ", "", "ok"); R = null; portfolioTab();
+      } catch (e) { q("#perr").textContent = e.message; q("#perr").hidden = false; q("#psave").disabled = false; }
+    };
+  }
+
+  /* ================= SKILL INSIGHTS ================= */
+  async function insightsTab() {
+    const pane = FH.$("#pane");
+    pane.innerHTML = `<div class="ov-grid">
+      <div class="card"><h3>Resume ↔ project match</h3><p style="color:var(--muted);margin:-6px 0 14px;font-size:13px">See how your resume + profile + portfolio fit an open project — or any job description you paste.</p>
+        <div class="field"><label>Open project</label><select id="mp"><option value="">Loading…</option></select></div>
+        <div class="field"><label>…or paste a job description</label><textarea id="mj" rows="4" placeholder="Paste a job post here — AI extracts the required skills."></textarea></div>
+        <button class="btn btn-ai btn-block" id="mgo">Analyze match</button><div id="mout"></div></div>
+      <div class="card" id="gaps"><h3>Skills that win you more projects</h3><span class="spin" style="border-color:#1d4e8955;border-top-color:#1d4e89"></span></div></div>`;
+    const [pr, g] = await Promise.all([FH.api("/api/projects?scope=browse&sort=match"), FH.api("/api/me/skill-gaps")]);
+    FH.$("#mp").innerHTML = `<option value="">— choose a project —</option>` + pr.projects.map(p => `<option value="${p.id}">${FH.esc(p.title)} (${p.match.score}%)</option>`).join("");
+    const pre = Number(FH.qs("project")); if (pre) FH.$("#mp").value = pre;
+    FH.$("#gaps").innerHTML = `<h3>Skills that win you more projects</h3>
+      <div class="kv2" style="margin:0 0 14px"><div><small>Open projects</small><b>${g.open_projects}</b></div><div><small>Strong fits today</small><b>${g.strong_fits}</b></div><div><small>Avg. skill coverage</small><b>${g.avg_coverage}%</b></div></div>
+      ${g.in_demand_you_have.length ? `<h5 class="mini">In-demand skills you already have</h5><div style="margin-bottom:12px">${g.in_demand_you_have.map(s => `<span class="chip" style="background:var(--green-soft);color:#0c7a50">${FH.esc(s.skill)} · ${s.demand}</span>`).join("")}</div>` : ""}
+      <h5 class="mini">Learn next — ranked by demand</h5>${g.recommendations.length ? FH.recList(g.recommendations) : `<div class="empty" style="padding:18px">${g.open_projects ? "You already cover the skills requested by open projects " : "No open projects yet — recommendations appear as projects get posted."}</div>`}`;
+    const run = async () => {
+      const body = FH.$("#mp").value ? { project_id: Number(FH.$("#mp").value) } : { job_text: FH.$("#mj").value };
+      const b = FH.$("#mgo"); b.disabled = true; b.innerHTML = '<span class="spin"></span> Analysing…';
+      try { FH.$("#mout").innerHTML = FH.matchReport(await FH.api("/api/resume/match", { method: "POST", body })); }
+      catch (e) { FH.$("#mout").innerHTML = `<div class="form-error" style="margin-top:12px">${FH.esc(e.message)}</div>`; }
+      b.disabled = false; b.textContent = "Analyze match";
+    };
+    FH.$("#mgo").onclick = run; FH.$("#mp").onchange = () => { if (FH.$("#mp").value) run(); };
+    if (pre) run();
+  }
+  show();
+});
+
+</script>
+</body>
+</html>

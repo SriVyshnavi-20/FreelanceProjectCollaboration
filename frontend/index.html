@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FreelanceHub — Find Freelance Talent</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="pub-nav">
+  <a href="index.html" class="logo"><span class="logo-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><circle cx="9" cy="12" r="5.2"/><circle cx="15" cy="12" r="5.2"/></svg></span><span>Freelance<b>Hub</b></span></a>
+  <nav class="pub-links">
+    <a href="#home">Home</a>
+    <a href="#categories">Categories</a>
+    <a href="#projects">Projects</a>
+    <a href="#how">How it works</a>
+  </nav>
+  <div class="pub-actions">
+    <a href="login.html" class="btn btn-ghost">Login</a>
+    <button class="btn btn-primary" id="getStarted">Get Started</button>
+  </div>
+</header>
+
+<section class="hero" id="home">
+  <div>
+    <span class="hero-badge">For clients and freelancers</span>
+    <h1>Hire a freelancer, or find your next project.</h1>
+    <p>Post a project and freelancers send you requests. Accept one, and you can see each other's profiles, chat, share files and jump on a video call.</p>
+    <div class="hero-cta">
+      <button class="btn btn-primary" id="getStarted2">Create an account</button>
+      <a class="btn btn-ghost" href="#how">See how it works</a>
+    </div>
+  </div>
+  <div class="hero-card">
+    <h3>Latest open projects</h3>
+    <div id="heroProjects"><div class="empty" style="padding:20px">Loading…</div></div>
+  </div>
+</section>
+
+<section class="section" id="categories">
+  <div class="section-title"><h2>Categories</h2><p>What people are hiring for</p></div>
+  <div class="grid-4">
+    <div class="tile"><h3>Web Development</h3><p>Websites, web apps and APIs.</p></div>
+    <div class="tile"><h3>Mobile Apps</h3><p>Android and iOS applications.</p></div>
+    <div class="tile"><h3>UI / UX Design</h3><p>Screens, flows and design systems.</p></div>
+    <div class="tile"><h3>Data &amp; AI</h3><p>Analytics and machine learning.</p></div>
+  </div>
+</section>
+
+<section class="section" id="projects">
+  <div class="section-title"><h2>Projects waiting for you</h2><p>Create a free account to send a request</p></div>
+  <div class="grid-3" id="projectGrid"></div>
+</section>
+
+<section class="section" id="how">
+  <div class="section-title"><h2>How it works</h2><p>One account does it all — post projects <i>and</i> request projects</p></div>
+  <div class="grid-4">
+    <div class="tile"><div class="step-num">1</div><h3>Create an account</h3><p>Join as a client or a freelancer using any email.</p></div>
+    <div class="tile"><div class="step-num">2</div><h3>Post or find a project</h3><p>Everyone gets a notification when a new project is posted.</p></div>
+    <div class="tile"><div class="step-num">3</div><h3>Send &amp; accept requests</h3><p>Clients get notified and accept the best freelancer.</p></div>
+    <div class="tile"><div class="step-num">4</div><h3>Chat &amp; video call</h3><p>Once accepted, profiles open up and chat is enabled.</p></div>
+  </div>
+</section>
+
+<footer class="pub-footer"><span>© 2026 FreelanceHub</span><span>Connecting clients and freelancers.</span></footer>
+
+<script src="app.js"></script>
+<script>
+  // already logged in? the nav buttons go straight to the dashboard
+  if (FH.token()) {
+    document.querySelector(".pub-actions").innerHTML = '<a class="btn btn-primary" href="dashboard.html">Open dashboard →</a>';
+  } else {
+    const open = () => {
+      const m = FH.modal(`
+        <button class="modal-close" aria-label="Close">✕</button>
+        <h2>How do you want to join?</h2>
+        <p class="sub">Pick one to continue. You can still post projects <i>and</i> request projects with the same account later.</p>
+        <div class="choice-grid">
+          <a class="choice" href="register.html?role=client"><strong>I'm a Client</strong><span>I want to hire talent and post projects.</span></a>
+          <a class="choice" href="register.html?role=freelancer"><strong>I'm a Freelancer</strong><span>I want to find work and send requests.</span></a>
+        </div>`);
+    };
+    document.getElementById("getStarted").onclick = open;
+    document.getElementById("getStarted2").onclick = open;
+  }
+
+  fetch("/api/public/projects").then(r => r.json()).then(({ projects }) => {
+    const hero = document.getElementById("heroProjects");
+    const grid = document.getElementById("projectGrid");
+    if (!projects.length) {
+      hero.innerHTML = '<div class="empty" style="padding:20px">No projects yet — be the first to post one!</div>';
+      grid.innerHTML = '<div class="empty" style="grid-column:1/-1">No open projects yet.</div>';
+      return;
+    }
+    hero.innerHTML = projects.slice(0, 3).map(p => `
+      <div class="mini-row">
+        <div><strong>${FH.esc(p.title)}</strong><span>${FH.esc(p.category || "General")} · by ${FH.esc(p.owner.name)}</span></div>
+        <div class="budget">${FH.money(p.budget)}</div></div>`).join("");
+    grid.innerHTML = projects.map(p => `
+      <div class="tile"><h3>${FH.esc(p.title)}</h3>
+        <p style="margin:6px 0 10px">${FH.esc(p.description.slice(0, 110))}${p.description.length > 110 ? "…" : ""}</p>
+        <div>${FH.chips(p.skills)}</div>
+        <p style="margin-top:10px"><b style="color:var(--green)">${FH.money(p.budget)}</b></p></div>`).join("");
+  }).catch(() => {});
+</script>
+</body>
+</html>

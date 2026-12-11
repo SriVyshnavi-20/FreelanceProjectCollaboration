@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>My Projects — FreelanceHub</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="vendor/socket.io.min.js"></script>
+  <script src="app.js"></script>
+</head>
+<body>
+<script>
+FH.page({ nav: "myprojects", title: "My Projects" }, async (el) => {
+  const focus = Number(FH.qs("project")) || 0;
+  el.innerHTML = `<div class="page-head"><div><h2>My projects</h2><p>Requests appear under each project with an AI analysis. Accept one to unlock profiles, chat and the project workspace.</p></div>
+    <a class="btn btn-primary" href="post-project.html">+ Post a project</a></div><div class="project-list" id="list"></div>`;
+  const openAI = new Set(), openMatch = new Set(), matchData = {};
+
+  function reqHTML(r) {
+    const f = r.freelancer, accepted = r.status === "accepted", a = r.analysis;
+    return `<div class="req">
+      <div class="req-head">${FH.avatar(f.name, "md")}
+        <div class="grow"><strong>${FH.esc(f.name)}</strong><small>${FH.esc(f.headline || "Freelancer")}${r.bid ? " · bid " + FH.money(r.bid) : ""} · ${FH.ago(r.created_at)}</small></div>
+        ${r.match ? FH.matchPill(r.match) : ""}<span class="badge ${r.status}">${r.status}</span></div>
+      ${f.skills ? `<div>${FH.chips(f.skills)}</div>` : ""}
+      ${r.message ? `<div class="req-msg">${FH.esc(r.message)}</div>` : ""}
+      ${a && openAI.has(r.id) ? FH.analysisHTML(a) : ""}
+      ${accepted ? `<div class="contact-box"><b>Contact details</b><span>${FH.esc(f.email)}</span>${f.phone ? `<span>${FH.esc(f.phone)}</span>` : ""}</div>` : ""}
+      <div class="req-actions">
+        ${a ? `<button class="btn btn-ai btn-sm" data-ai="${r.id}">AI analysis · ${a.score}/100</button>` : ""}
+        <button class="btn btn-ghost btn-sm" data-profile="${f.id}">View profile</button>
+        <a class="btn btn-ghost btn-sm" href="portfolio.html?id=${f.id}">Portfolio</a>
+        ${r.has_resume ? `<button class="btn btn-ghost btn-sm" data-resume="${f.id}:${FH.esc(f.name)}">Resume</button>` : ""}
+        ${r.status === "pending" ? `<button class="btn btn-green btn-sm" data-accept="${r.id}">Accept</button><button class="btn btn-danger btn-sm" data-reject="${r.id}">Decline</button>` : ""}
+        ${accepted ? `<a class="btn btn-primary btn-sm" href="chat.html?with=${f.id}">Chat</a><a class="btn btn-ghost btn-sm" href="workspace.html?project=${r.project.id}">Workspace</a>` : ""}
+      </div></div>`;
+  }
+  function matchesHTML(pid) {
+    const d = matchData[pid];
+    if (!d) return `<div class="ai-panel"><span class="spin" style="border-color:#1d4e8955;border-top-color:#1d4e89"></span> Finding the best freelancers…</div>`;
+    return `<div class="ai-panel"><div class="ai-head"><strong>Top AI matches for this project</strong><small style="color:var(--muted)">${FH.esc(d.method)}</small></div>
+      ${d.matches.map(m => `<div class="match-card">${FH.ring(m.match.score)}<div class="grow">
+        <strong>${FH.esc(m.user.name)}</strong> <small style="color:var(--muted)">${FH.esc(m.user.headline || "")}${m.user.rate ? " · ₹" + m.user.rate + "/hr" : ""}</small>
+        <div>${m.match.matched.map(s => `<span class="chip">${FH.esc(s)}</span>`).join("")}${m.match.missing.map(s => `<span class="chip warn">${FH.esc(s)}</span>`).join("")}</div>
+        <small style="color:var(--muted)">${FH.esc(m.match.reasons.slice(0, 2).join(" · "))}</small>
+        <div class="req-actions" style="margin-top:8px"><button class="btn btn-ghost btn-sm" data-profile="${m.user.id}">View profile</button>
+          ${m.request_status ? `<span class="badge ${m.request_status}">${m.request_status}</span>` : m.invited ? `<span class="badge open">Invited</span>` : `<button class="btn btn-primary btn-sm" data-invite="${pid}:${m.user.id}">Invite to apply</button>`}</div></div></div>`).join("") || `<div class="empty">No other members yet.</div>`}</div>`;
+  }
+
+  async function load() {
+    const [pr, rq] = await Promise.all([FH.api("/api/projects?scope=mine"), FH.api("/api/requests/received")]);
+    const list = FH.$("#list");
+    if (!pr.projects.length) { list.innerHTML = `<div class="card empty">You haven't posted any project yet.<br><br><a class="btn btn-primary" href="post-project.html">Post your first project</a></div>`; return; }
+    list.innerHTML = pr.projects.map(p => {
+      const reqs = rq.requests.filter(r => r.project.id === p.id).sort((a, b) => (b.analysis ? b.analysis.score : 0) - (a.analysis ? a.analysis.score : 0));
+      const pending = reqs.filter(r => r.status === "pending").length;
+      const hasAccepted = reqs.some(r => r.status === "accepted");
+      return `<div class="project ${p.id === focus ? "highlight" : ""}" id="p${p.id}">
+        <div class="project-top"><div><h3>${FH.esc(p.title)}</h3>
+          <div class="meta"><span class="badge ${p.status}">${p.status}</span><span>${FH.ago(p.created_at)}</span>${p.deadline ? `<span>${FH.esc(p.deadline)}</span>` : ""}</div></div>
+          <div class="budget-tag">${FH.money(p.budget)}</div></div>
+        <p class="desc">${FH.esc(p.description)}</p>
+        <div>${FH.chips(p.skills)}</div>
+        <div class="project-foot"><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ai btn-sm" data-matches="${p.id}">AI matches</button>
+          ${hasAccepted ? `<a class="btn btn-primary btn-sm" href="workspace.html?project=${p.id}">Open workspace</a>` : ""}</div>
+          <div style="display:flex;gap:8px"><button class="btn btn-ghost btn-sm" data-toggle="${p.id}">${p.status === "open" ? "Close project" : "Re-open"}</button>
+          <button class="btn btn-danger btn-sm" data-del="${p.id}">Delete</button></div></div>
+        ${openMatch.has(p.id) ? matchesHTML(p.id) : ""}
+        <div><strong>Requests (${reqs.length})${pending ? ` · <span style="color:var(--amber)">${pending} waiting</span>` : ""}</strong>
+        ${reqs.length ? reqs.map(reqHTML).join("") : `<div class="locked" style="margin-top:8px">No requests yet. You'll get a notification when someone requests this project.</div>`}</div>
+      </div>`;
+    }).join("");
+    bind(pr.projects);
+    if (focus && !load.done) { load.done = 1; const t = FH.$("#p" + focus); if (t) t.scrollIntoView({ block: "center" }); }
+  }
+  function bind(projects) {
+    const act = (sel, fn) => FH.$$(sel).forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try { await fn(b); } catch (e) { FH.toast("Oops", e.message, "err"); b.disabled = false; }
+    });
+    act("[data-accept]", async b => { await FH.api(`/api/requests/${b.dataset.accept}/accept`, { method: "POST" }); FH.toast("Request accepted ", "Profiles unlocked · chat & workspace enabled.", "ok"); FH.refreshBadges(); await load(); });
+    act("[data-reject]", async b => { await FH.api(`/api/requests/${b.dataset.reject}/reject`, { method: "POST" }); FH.refreshBadges(); await load(); });
+    act("[data-profile]", async b => { await FH.profileModal(b.dataset.profile); b.disabled = false; });
+    act("[data-resume]", async b => { const [id, ...n] = b.dataset.resume.split(":"); await FH.resumeViewer(id, n.join(":")); b.disabled = false; });
+    act("[data-ai]", async b => { const id = Number(b.dataset.ai); openAI.has(id) ? openAI.delete(id) : openAI.add(id); await load(); });
+    act("[data-matches]", async b => {
+      const id = Number(b.dataset.matches);
+      if (openMatch.has(id)) openMatch.delete(id); else { openMatch.add(id); await load(); matchData[id] = await FH.api(`/api/projects/${id}/matches`); }
+      await load();
+    });
+    act("[data-invite]", async b => { const [p, u] = b.dataset.invite.split(":"); await FH.api(`/api/projects/${p}/invite/${u}`, { method: "POST" }); FH.toast("Invitation sent ", "", "ok"); matchData[p] = await FH.api(`/api/projects/${p}/matches`); await load(); });
+    act("[data-toggle]", async b => { const p = projects.find(x => x.id === Number(b.dataset.toggle)); await FH.api(`/api/projects/${p.id}`, { method: "PATCH", body: { status: p.status === "open" ? "closed" : "open" } }); await load(); });
+    act("[data-del]", async b => { if (!confirm("Delete this project and its requests?")) { b.disabled = false; return; } await FH.api(`/api/projects/${b.dataset.del}`, { method: "DELETE" }); await load(); });
+  }
+  FH.on("notification", n => { if (n.type === "request_received") load(); });
+  await load();
+});
+
+</script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Notifications — FreelanceHub</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="vendor/socket.io.min.js"></script>
+  <script src="app.js"></script>
+</head>
+<body>
+<script>
+FH.page({ nav: "", title: "Notifications" }, async (el) => {
+  el.innerHTML = `<div class="page-head"><div><h2>Notifications</h2><p>New projects, requests and replies.</p></div>
+    <button class="btn btn-ghost" id="all">Mark all as read</button></div>
+    <div class="card" style="padding:0;overflow:hidden" id="list"></div>`;
+  async function load() {
+    const list = await FH.loadNotifications();
+    FH.$("#list").innerHTML = list.length ? list.map(FH.noteHTML).join("") : `<div class="empty">Nothing yet.</div>`;
+  }
+  FH.$("#all").onclick = async () => { await FH.api("/api/notifications/read", { method: "POST", body: {} }); location.reload(); };
+  FH.$("#list").addEventListener("click", e => {
+    const a = e.target.closest(".note"); if (a) FH.api("/api/notifications/read", { method: "POST", body: { ids: [Number(a.dataset.id)] } });
+  });
+  FH.on("notification", load);
+  await load();
+});
+</script>
+</body>
+</html>

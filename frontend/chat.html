@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Chat — FreelanceHub</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="vendor/socket.io.min.js"></script>
+  <script src="app.js"></script>
+</head>
+<body>
+<script>
+FH.page({ nav: "chat", title: "Chat", flush: true }, async (el, me) => {
+  el.innerHTML = `
+  <div class="chat-shell" id="shell">
+    <section class="chat-list">
+      <div class="chat-list-head"><h2>Chats</h2><input class="chat-search" id="search" placeholder="Search people"></div>
+      <div class="chat-rows" id="rows"></div>
+    </section>
+    <section class="chat-pane" id="pane"></section>
+  </div>`;
+
+  let chats = [];
+  let active = null;      // user id of open conversation
+  let messages = [];
+  const $ = (s) => FH.$(s);
+  const hhmm = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const dayLabel = (ts) => {
+    const d = new Date(ts * 1000), t = new Date();
+    const y = new Date(); y.setDate(t.getDate() - 1);
+    if (d.toDateString() === t.toDateString()) return "Today";
+    if (d.toDateString() === y.toDateString()) return "Yesterday";
+    return d.toLocaleDateString([], { day: "numeric", month: "long", year: "numeric" });
+  };
+  const preview = (c) => {
+    if (!c.last) return "You're connected. Say hello";
+    const m = c.last;
+    const t = m.kind === "call" ? "Video call" : m.kind === "file" ? "Attachment: " + m.file.name : m.body;
+    return (m.sender_id === me.id ? "You: " : "") + t;
+  };
+
+  /* ---------- left list ---------- */
+  function drawList() {
+    const q = $("#search").value.trim().toLowerCase();
+    const rows = chats.filter((c) => !q || c.user.name.toLowerCase().includes(q));
+    $("#rows").innerHTML = rows.length ? rows.map((c) => `
+      <div class="chat-row ${c.user.id === active ? "active" : ""} ${c.unread ? "has-unread" : ""}" data-id="${c.user.id}">
+        ${FH.avatar(c.user.name, "md")}
+        <div class="mid">
+          <div class="top"><strong>${FH.esc(c.user.name)}</strong><time>${c.last ? FH.ago(c.last.created_at) : ""}</time></div>
+          <div class="bot"><span>${FH.esc(preview(c))}</span>${c.unread ? `<b class="unread">${c.unread}</b>` : ""}</div>
+        </div>
+      </div>`).join("")
+      : `<div class="empty">${chats.length ? "No match" : "No chats yet.<br>Chat unlocks once a request is accepted."}</div>`;
+    FH.$$(".chat-row").forEach((r) => (r.onclick = () => open(Number(r.dataset.id))));
+  }
+
+  async function loadChats() {
+    chats = (await FH.api("/api/chats")).chats;
+    drawList();
+  }
+
+  /* ---------- right pane ---------- */
+  function emptyPane() {
+    $("#pane").innerHTML = `<div class="chat-empty"><h3>FreelanceHub Chat</h3>
+      <p>Select a person on the left to start chatting.<br>Chat is available only after a request has been accepted.</p></div>`;
+  }
+
+  function drawMessages(scroll = true) {
+    const body = $("#cbody");
+    if (!body) return;
+    let html = "", lastDay = "";
+    for (const m of messages) {
+      const d = dayLabel(m.created_at);
+      if (d !== lastDay) { html += `<div class="day-chip">${d}</div>`; lastDay = d; }
+      if (m.kind === "call") {
+        html += `<div class="bubble call">${m.sender_id === me.id ? "You started" : "Incoming"} a video call · ${hhmm(m.created_at)}</div>`;
+      } else {
+        const mine = m.sender_id === me.id;
+        const meta = `<span class="t">${hhmm(m.created_at)}${mine ? `<span class="tick ${m.is_read ? "read" : ""}">✓✓</span>` : ""}</span>`;
+        if (m.kind === "file") {
+          const f = m.file;
+          html += `<div class="bubble file ${mine ? "me" : ""}">` +
+            (f.is_image ? `<img class="att-img" data-mid="${m.id}" alt="${FH.esc(f.name)}">` : "") +
+            `<div class="att" data-dl="${m.id}" data-name="${FH.esc(f.name)}"><span class="ext">${FH.esc((f.name.split(".").pop() || "file").slice(0, 4))}</span>` +
+            `<div class="att-info"><b>${FH.esc(f.name)}</b><small>${fmtSize(f.size)} · click to download</small></div></div>` +
+            (m.body ? `<div class="cap">${FH.esc(m.body)}</div>` : "") + meta + `</div>`;
+        } else {
+          html += `<div class="bubble ${mine ? "me" : ""}">${FH.esc(m.body)}${meta}</div>`;
+        }
+      }
+    }
+    body.innerHTML = html;
+    FH.$$(".att-img", body).forEach(loadImg);
+    FH.$$("[data-dl]", body).forEach((a) => (a.onclick = () => download(a.dataset.dl, a.dataset.name)));
+    if (scroll) body.scrollTop = body.scrollHeight;
+  }
+
+  /* ---------- attachments ---------- */
+  const fmtSize = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
+  const blobCache = {};
+  const authFetch = (url, opts = {}) => fetch(url, { ...opts, headers: { Authorization: "Bearer " + FH.token() } });
+  async function loadImg(img) {
+    const id = img.dataset.mid;
+    try {
+      if (!blobCache[id]) { const r = await authFetch(`/api/chat-files/${id}?inline=1`); if (!r.ok) return; blobCache[id] = URL.createObjectURL(await r.blob()); }
+      img.src = blobCache[id];
+      img.onclick = () => { const w = window.open(); if (w) w.location = blobCache[id]; };
+    } catch (e) { /* ignore */ }
+  }
+  async function download(id, name) {
+    try {
+      const r = await authFetch(`/api/chat-files/${id}`);
+      if (!r.ok) throw new Error("Could not download the file");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(await r.blob()); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    } catch (e) { FH.toast("Download failed", e.message, "err"); }
+  }
+  async function sendFile(file, uid) {
+    if (!file) return;
+    if (file.size > 25 * 1024 * 1024) return FH.toast("Too large", "Files in chat can be up to 25 MB.", "err");
+    const fd = new FormData(); fd.append("file", file);
+    try {
+      const r = await authFetch(`/api/chats/${uid}/files`, { method: "POST", body: fd });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || (r.status === 404 || r.status === 405
+        ? "The server is running an old version. Stop it and start it again (python app.py) so file sharing is enabled."
+        : "Could not send the file (server replied " + r.status + ")."));
+      addMessage(d.message);
+    } catch (e) { FH.toast("File not sent", e.name === "TypeError" ? "Cannot reach the server. Is it still running?" : e.message, "err"); }
+  }
+  const EMOJI = "😀 😁 😂 🤣 😊 😍 😘 😎 🤔 😅 😉 🙂 🙃 😢 😭 😡 😴 🤝 👍 👎 👏 🙌 🙏 💪 👋 👌 ✌️ 🤞 👀 🔥 ✨ 🎉 ❤️ 💯 ✅ ❌ ⭐ 💡 📌 📎 📅 ⏰ 💬 📞 💻 🚀 ☕ 🎯".split(" ");
+
+  async function open(uid) {
+    const c = chats.find((x) => x.user.id === uid);
+    if (!c) { emptyPane(); return; }
+    active = uid;
+    history.replaceState(null, "", "chat.html?with=" + uid);
+    $("#shell").classList.add("open-chat");
+    drawList();
+    $("#pane").innerHTML = `
+      <div class="chat-head">
+        <button class="head-btn back-chat" id="back" title="Back">←</button>
+        ${FH.avatar(c.user.name)}
+        <div class="who" id="who"><strong>${FH.esc(c.user.name)}</strong><small>${FH.esc(c.user.headline || c.projects.join(", ") || "Connected")}</small></div>
+        <button class="head-btn" id="viewProfile" title="View profile"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></button>
+        <button class="head-btn video" id="videoBtn" title="Start video call"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M22 8l-6 4 6 4z"/></svg></button>
+      </div>
+      <div class="chat-body" id="cbody"></div>
+      <div class="emoji-pop" id="emojiPop" hidden>${EMOJI.map((e) => `<button type="button">${e}</button>`).join("")}</div>
+      <form class="composer" id="composer">
+        <button type="button" class="head-btn" id="emojiBtn" title="Emoji">${FH.icon("smile", 22)}</button>
+        <button type="button" class="head-btn" id="clipBtn" title="Attach a file">${FH.icon("clip", 22)}</button>
+        <input type="file" id="fileIn" hidden>
+        <textarea id="text" rows="1" placeholder="Type a message"></textarea>
+        <button class="send-btn" title="Send">${FH.icon("myrequests", 20)}</button>
+      </form>`;
+    $("#back").onclick = () => { $("#shell").classList.remove("open-chat"); active = null; history.replaceState(null, "", "chat.html"); drawList(); };
+    $("#who").onclick = $("#viewProfile").onclick = () => FH.profileModal(uid);
+    $("#videoBtn").onclick = () => {
+      if (!FH.socket) return FH.toast("Not connected", "Please refresh the page", "err");
+      FH.socket.once("call-ringing", ({ room }) => (location.href = `call.html?with=${uid}&room=${encodeURIComponent(room)}&caller=1`));
+      FH.socket.once("call-error", ({ message }) => FH.toast("Cannot call", message, "err"));
+      FH.socket.emit("call-invite", { to: uid });
+    };
+    const ta = $("#text");
+    $("#emojiBtn").onclick = (e) => { e.stopPropagation(); $("#emojiPop").hidden = !$("#emojiPop").hidden; };
+    $("#emojiPop").onclick = (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      const p = ta.selectionStart || ta.value.length;
+      ta.value = ta.value.slice(0, p) + b.textContent + ta.value.slice(ta.selectionEnd || p);
+      ta.focus(); ta.selectionStart = ta.selectionEnd = p + b.textContent.length;
+    };
+    document.addEventListener("click", (e) => { const pop = $("#emojiPop"); if (pop && !pop.hidden && !e.target.closest("#emojiPop")) pop.hidden = true; });
+    $("#clipBtn").onclick = () => $("#fileIn").click();
+    $("#fileIn").onchange = async (e) => { const f = e.target.files[0]; e.target.value = ""; await sendFile(f, uid); };
+    const pane = $("#pane");
+    pane.ondragover = (e) => { e.preventDefault(); };
+    pane.ondrop = async (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) await sendFile(e.dataTransfer.files[0], uid); };
+    ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 120) + "px"; });
+    ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#composer").requestSubmit(); } });
+    $("#composer").onsubmit = async (e) => {
+      e.preventDefault();
+      const body = ta.value.trim();
+      if (!body) return;
+      ta.value = ""; ta.style.height = "auto";
+      try {
+        const { message } = await FH.api(`/api/chats/${uid}/messages`, { method: "POST", body: { body } });
+        addMessage(message);
+      } catch (err) { FH.toast("Not sent", err.message, "err"); ta.value = body; }
+    };
+    const data = await FH.api(`/api/chats/${uid}/messages`);
+    messages = data.messages;
+    drawMessages();
+    c.unread = 0; drawList(); FH.refreshBadges();
+    ta.focus();
+  }
+
+  function addMessage(m) {
+    if (messages.some((x) => x.id === m.id)) return;
+    messages.push(m);
+    const body = $("#cbody");
+    const atBottom = body ? body.scrollHeight - body.scrollTop - body.clientHeight < 140 : true;
+    drawMessages(atBottom || m.sender_id === me.id);
+  }
+
+  /* ---------- live ---------- */
+  FH.on("message", async (m) => {
+    const other = m.sender_id === me.id ? m.receiver_id : m.sender_id;
+    let c = chats.find((x) => x.user.id === other);
+    if (!c) { await loadChats(); c = chats.find((x) => x.user.id === other); if (!c) return; }
+    c.last = m;
+    if (other === active) {
+      addMessage(m);
+      if (m.sender_id !== me.id) FH.api(`/api/chats/${other}/read`, { method: "POST" }).catch(() => {});
+    } else if (m.sender_id !== me.id) {
+      c.unread += 1;
+    }
+    chats.sort((a, b) => (b.last ? b.last.created_at : 0) - (a.last ? a.last.created_at : 0));
+    drawList();
+  });
+  FH.on("messages-read", ({ by }) => {
+    if (by === active) { messages.forEach((m) => { if (m.sender_id === me.id) m.is_read = 1; }); drawMessages(false); }
+  });
+  FH.on("notification", (n) => { if (n.type === "request_accepted") loadChats(); });
+  $("#search").oninput = drawList;
+  setInterval(drawList, 60000); // refresh "x min ago"
+
+  await loadChats();
+  const want = Number(FH.qs("with"));
+  if (want && chats.some((c) => c.user.id === want)) open(want);
+  else if (want) { emptyPane(); FH.toast("Chat locked", "Chat is enabled only after a request is accepted.", "err"); }
+  else emptyPane();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>My Requests — FreelanceHub</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="vendor/socket.io.min.js"></script>
+  <script src="app.js"></script>
+</head>
+<body>
+<script>
+FH.page({ nav: "myrequests", title: "My Requests" }, async (el) => {
+  el.innerHTML = `<div class="page-head"><div><h2>My requests</h2><p>Projects you have requested. When a client accepts, you can see their profile and chat.</p></div>
+    <a class="btn btn-primary" href="browse.html">Find more work</a></div><div class="project-list" id="list"></div>`;
+  async function load() {
+    const { requests } = await FH.api("/api/requests/sent");
+    const list = FH.$("#list");
+    if (!requests.length) { list.innerHTML = `<div class="card empty">You haven't requested any project yet.<br><br><a class="btn btn-primary" href="browse.html">Browse projects</a></div>`; return; }
+    list.innerHTML = requests.map(r => {
+      const o = r.owner, accepted = r.status === "accepted";
+      return `<div class="project">
+        <div class="project-top"><div><h3>${FH.esc(r.project.title)}</h3>
+          <div class="meta"><span>Client: <b>${FH.esc(o.name)}</b></span><span>Sent ${FH.ago(r.created_at)}</span>${r.bid ? `<span>Your price: <b>${FH.money(r.bid)}</b></span>` : ""}</div></div>
+          <span class="badge ${r.status}">${r.status}</span></div>
+        ${r.message ? `<div class="req-msg">${FH.esc(r.message)}</div>` : ""}
+        ${accepted ? `<div class="contact-box"><b>Accepted — client details</b>
+            <span>${FH.esc(o.name)}${o.company ? " · " + FH.esc(o.company) : ""}</span><span>${FH.esc(o.email)}</span>${o.phone ? `<span>${FH.esc(o.phone)}</span>` : ""}</div>`
+          : r.status === "pending" ? `<div class="locked">⏳ Waiting for the client to respond. Their full profile and chat unlock once accepted.</div>`
+          : `<div class="locked">This request was declined.</div>`}
+        <div class="req-actions">
+          ${accepted ? `<button class="btn btn-ghost btn-sm" data-profile="${o.id}">View client profile</button><a class="btn btn-primary btn-sm" href="chat.html?with=${o.id}">Chat</a><a class="btn btn-ghost btn-sm" href="workspace.html?project=${r.project.id}">Open workspace</a>` : ""}
+          ${r.status === "pending" ? `<button class="btn btn-danger btn-sm" data-withdraw="${r.id}">Withdraw</button>` : ""}
+        </div></div>`;
+    }).join("");
+    FH.$$("[data-profile]").forEach(b => b.onclick = () => FH.profileModal(b.dataset.profile));
+    FH.$$("[data-withdraw]").forEach(b => b.onclick = async () => { await FH.api(`/api/requests/${b.dataset.withdraw}`, { method: "DELETE" }); load(); });
+  }
+  FH.on("notification", n => { if (n.type.startsWith("request_")) load(); });   // accepted/declined appears live
+  await load();
+});
+</script>
+</body>
+</html>

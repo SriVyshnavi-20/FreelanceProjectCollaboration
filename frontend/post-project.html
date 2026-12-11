@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Post a Project — FreelanceHub</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="vendor/socket.io.min.js"></script>
+  <script src="app.js"></script>
+</head>
+<body>
+<script>
+FH.page({ nav: "post", title: "Post a Project" }, async (el) => {
+  const CATS = ["Web Development", "Mobile App", "UI/UX Design", "Data & AI", "Content Writing", "Marketing", "Other"];
+  el.innerHTML = `
+    <div class="page-head"><div><h2>Post a new project</h2><p>Every other user gets a notification as soon as you post.</p></div></div>
+    <div class="post-grid">
+    <div class="card">
+      <div class="form-error" id="err" hidden></div>
+      <form id="f">
+        <div class="field"><label>Project title</label><input id="title" required maxlength="140" placeholder="e.g. Build a portfolio website"></div>
+        <div class="field"><label>Description</label><textarea id="desc" required rows="6" placeholder="Describe what you need, features, deliverables, timeline…"></textarea></div>
+        <div class="form-row">
+          <div class="field"><label>Category</label><select id="cat">${CATS.map(c => `<option>${c}</option>`).join("")}</select></div>
+          <div class="field"><label>Experience level</label><select id="exp"><option value="any">Any</option><option value="beginner">Beginner</option><option value="intermediate">Intermediate</option><option value="expert">Expert</option></select></div>
+        </div>
+        <div class="field"><label>Required skills <small>comma separated — used for AI matching</small></label><input id="skills" placeholder="e.g. HTML, CSS, JavaScript"></div>
+        <div class="form-row">
+          <div class="field"><label>Budget (₹)</label><input id="budget" type="number" min="0" placeholder="25000"></div>
+          <div class="field"><label>Deadline <small>used for risk prediction</small></label><input id="deadline" type="date"></div>
+        </div>
+        <button class="btn btn-primary" id="btn" style="padding:12px 24px">Post project</button>
+      </form>
+    </div>
+    <div class="card ai-side">
+      <div class="ai-head"><strong>AI budget estimator</strong></div>
+      <p style="color:var(--muted);margin:6px 0 12px;font-size:13px">Detects complexity from your description and skills, then suggests a realistic range and timeline.</p>
+      <div class="form-row"><div class="field"><label>Complexity</label><select id="cx"><option value="auto">Auto-detect</option><option value="simple">Simple</option><option value="medium">Medium</option><option value="complex">Complex</option></select></div>
+      <div class="field"><label>Weeks <small>blank = AI</small></label><input id="wk" type="number" min="1" max="52"></div></div>
+      <button class="btn btn-ai btn-block" id="est">Estimate budget</button>
+      <div id="estOut"></div>
+    </div></div>`;
+  FH.$("#est").onclick = async () => {
+    const b = FH.$("#est"); b.disabled = true; b.innerHTML = '<span class="spin"></span> Estimating…';
+    try {
+      const d = await FH.api("/api/ai/estimate-budget", { method: "POST", body: { category: FH.$("#cat").value, complexity: FH.$("#cx").value, weeks: FH.$("#wk").value, description: FH.$("#desc").value, skills: FH.$("#skills").value, title: FH.$("#title").value } });
+      FH.$("#estOut").innerHTML = FH.estimateHTML(d) + `<button class="btn btn-ghost btn-block" id="use" style="margin-top:10px">Use ₹${d.mid.toLocaleString("en-IN")} as budget</button>`;
+      FH.$("#use").onclick = () => { FH.$("#budget").value = d.mid; if (!FH.$("#deadline").value) { const t = new Date(); t.setDate(t.getDate() + d.weeks * 7); FH.$("#deadline").value = t.toISOString().slice(0, 10); } FH.toast("Budget & deadline filled in", "", "ok"); };
+    } catch (e) { FH.$("#estOut").innerHTML = `<div class="form-error" style="margin-top:12px">${FH.esc(e.message)}</div>`; }
+    b.disabled = false; b.textContent = "Re-estimate";
+  };
+  FH.$("#f").onsubmit = async (e) => {
+    e.preventDefault(); FH.$("#btn").disabled = true;
+    try {
+      await FH.api("/api/projects", { method: "POST", body: { title: FH.$("#title").value, description: FH.$("#desc").value, category: FH.$("#cat").value,
+        experience: FH.$("#exp").value, skills: FH.$("#skills").value, budget: FH.$("#budget").value, deadline: FH.$("#deadline").value } });
+      FH.toast("Project posted ", "Everyone has been notified.", "ok");
+      setTimeout(() => (location.href = "my-projects.html"), 700);
+    } catch (ex) { const er = FH.$("#err"); er.textContent = ex.message; er.hidden = false; FH.$("#btn").disabled = false; }
+  };
+});
+
+</script>
+</body>
+</html>

@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Find Work — FreelanceHub</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="vendor/socket.io.min.js"></script>
+  <script src="app.js"></script>
+</head>
+<body>
+<script>
+FH.page({ nav: "browse", title: "Find Work" }, async (el) => {
+  const CATS = ["Web Development", "Mobile App", "UI/UX Design", "Data & AI", "Content Writing", "Marketing", "Other"];
+  const focus = Number(FH.qs("project")) || 0;
+  el.innerHTML = `
+    <div class="page-head"><div><h2>Find work</h2><p>Open projects from other people — ranked by how well they match <b>your skills</b>.</p></div></div>
+    <div class="filters">
+      <input class="input" id="q" placeholder="Search title, skills, description…">
+      <select class="input" id="cat"><option value="">All categories</option>${CATS.map(c => `<option>${c}</option>`).join("")}</select>
+      <select class="input" id="sort"><option value="match">Best AI match</option><option value="new">Newest first</option></select>
+    </div>
+    <div class="project-list" id="list"></div>`;
+  let items = [];
+  const open = new Set();
+
+  const statusBadge = (p) => p.my_request ? `<span class="badge ${p.my_request.status}">${p.my_request.status === "pending" ? "Request sent" : p.my_request.status}</span>` : "";
+  function draw() {
+    const list = FH.$("#list");
+    if (!items.length) { list.innerHTML = `<div class="card empty">No open projects found.</div>`; return; }
+    list.innerHTML = items.map(p => `
+      <div class="project ${p.id === focus ? "highlight expanded" : ""}" id="p${p.id}">
+        <div class="project-top"><div><h3>${FH.esc(p.title)}</h3>${FH.projectMeta(p)}</div>
+          <div style="text-align:right"><div class="budget-tag">${FH.money(p.budget)}</div>${FH.matchPill(p.match)}</div></div>
+        <p class="desc">${FH.esc(p.description)}</p>
+        <div>${FH.chips(p.skills)}</div>
+        ${open.has(p.id) ? FH.matchDetail(p.match) : ""}
+        <div class="project-foot"><div class="meta"><span>${p.request_count} request(s)</span><button class="link-btn" data-why="${p.id}">${open.has(p.id) ? "Hide" : "Why this match?"}</button><a class="link-btn" href="resume.html?project=${p.id}#insights">Check with my resume</a></div>
+          <div style="display:flex;gap:8px;align-items:center">${statusBadge(p)}
+            ${p.my_request ? "" : `<button class="btn btn-primary btn-sm" data-req="${p.id}">Send request</button>`}</div></div>
+      </div>`).join("");
+    FH.$$("[data-req]").forEach(b => b.onclick = () => requestModal(items.find(p => p.id === Number(b.dataset.req))));
+    FH.$$("[data-why]").forEach(b => b.onclick = () => { const id = Number(b.dataset.why); open.has(id) ? open.delete(id) : open.add(id); draw(); });
+    if (focus && !draw.done) { draw.done = 1; const t = FH.$("#p" + focus); if (t) t.scrollIntoView({ block: "center" }); }
+  }
+  async function load() {
+    const q = encodeURIComponent(FH.$("#q").value), c = encodeURIComponent(FH.$("#cat").value);
+    items = (await FH.api(`/api/projects?scope=browse&q=${q}&category=${c}&sort=${FH.$("#sort").value}`)).projects;
+    draw();
+  }
+  function requestModal(p) {
+    const m = FH.modal(`
+      <button class="modal-close" aria-label="Close">✕</button>
+      <h2>Request this project</h2>
+      <p class="sub"><b>${FH.esc(p.title)}</b> by ${FH.esc(p.owner.name)} · ${FH.matchPill(p.match)}</p>
+      <div class="form-error" id="rerr" hidden></div>
+      <div class="field"><label>Message to the client</label><textarea id="rmsg" placeholder="Introduce yourself, mention relevant experience, how you'd approach it, timeline and how you'll keep them updated…"></textarea></div>
+      <div class="field"><label>Your price (₹) <small>optional · budget: ${FH.money(p.budget)}</small></label><input id="rbid" type="number" min="0" placeholder="${p.budget || ""}"></div>
+      <div id="aiOut"></div>
+      <div style="display:flex;gap:10px;margin-top:6px"><button class="btn btn-ai" id="rcheck">Check my proposal with AI</button>
+        <button class="btn btn-primary" id="rsend" style="flex:1">Send request</button></div>`);
+    FH.$("#rcheck", m.el).onclick = async () => {
+      const b = FH.$("#rcheck", m.el); b.disabled = true; b.innerHTML = '<span class="spin"></span> Analysing…';
+      try {
+        const d = await FH.api(`/api/projects/${p.id}/analyze-draft`, { method: "POST", body: { message: FH.$("#rmsg", m.el).value, bid: FH.$("#rbid", m.el).value } });
+        FH.$("#aiOut", m.el).innerHTML = FH.analysisHTML(d.analysis);
+      } catch (e) { FH.$("#aiOut", m.el).innerHTML = `<div class="form-error">${FH.esc(e.message)}</div>`; }
+      b.disabled = false; b.textContent = "Re-check";
+    };
+    FH.$("#rsend", m.el).onclick = async () => {
+      FH.$("#rsend", m.el).disabled = true;
+      try {
+        await FH.api(`/api/projects/${p.id}/requests`, { method: "POST", body: { message: FH.$("#rmsg", m.el).value, bid: FH.$("#rbid", m.el).value } });
+        m.close(); FH.toast("Request sent ", "The client has been notified.", "ok"); load();
+      } catch (e) { const er = FH.$("#rerr", m.el); er.textContent = e.message; er.hidden = false; FH.$("#rsend", m.el).disabled = false; }
+    };
+  }
+  FH.$("#q").oninput = () => { clearTimeout(FH._t); FH._t = setTimeout(load, 250); };
+  FH.$("#cat").onchange = FH.$("#sort").onchange = load;
+  FH.on("notification", n => { if (n.type === "new_project") load(); });
+  await load();
+});
+
+</script>
+</body>
+</html>

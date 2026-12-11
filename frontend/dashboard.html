@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dashboard — FreelanceHub</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="vendor/socket.io.min.js"></script>
+  <script src="app.js"></script>
+</head>
+<body>
+<script>
+FH.page({ nav: "dashboard", title: "Dashboard" }, async (el, me) => {
+  const [d, rec] = await Promise.all([FH.api("/api/dashboard"), FH.api("/api/projects?scope=browse&sort=match")]);
+  const s = d.stats;
+  el.innerHTML = `
+    <div class="page-head"><div><h2>Hi ${FH.esc(me.name.split(" ")[0])} </h2>
+      <p>You can post projects <b>and</b> request projects with this one account.</p></div></div>
+    <div class="stat-grid">
+      <div class="stat"><small>Projects I posted</small><strong>${s.projects_posted}</strong></div>
+      <div class="stat"><small>Requests waiting for me</small><strong>${s.requests_received}</strong></div>
+      <div class="stat"><small>Requests I sent</small><strong>${s.requests_sent}</strong></div>
+      <div class="stat"><small>Accepted connections</small><strong>${s.accepted}</strong></div>
+    </div>
+    <div class="quick-grid">
+      <a class="quick" href="post-project.html"><h3>Post a project</h3><p>Hire as a client — with AI budget estimate.</p></a>
+      <a class="quick" href="browse.html"><h3>Find work</h3><p>${s.open_projects} open project(s) ranked for you.</p></a>
+      <a class="quick" href="ai-tools.html"><h3>AI tools</h3><p>Matching, proposal analysis, budgeting.</p></a>
+    </div>
+    <div id="activeWork"></div>
+    <div class="page-head" style="margin-bottom:14px"><h2 style="font-size:20px">Recommended for you</h2><a href="browse.html" class="btn btn-ghost btn-sm">See all →</a></div>
+    <div class="project-list">
+      ${rec.projects.length ? rec.projects.slice(0, 4).map(p => `
+        <div class="project"><div class="project-top"><div><h3>${FH.esc(p.title)}</h3>${FH.projectMeta(p)}</div>
+          <div style="text-align:right"><div class="budget-tag">${FH.money(p.budget)}</div>${FH.matchPill(p.match)}</div></div>
+          <div>${FH.chips(p.skills)}</div>
+          <div class="project-foot"><small style="color:var(--muted)">${FH.esc(p.match.reasons[0] || "")}</small><a class="btn btn-primary btn-sm" href="browse.html?project=${p.id}">View &amp; request</a></div></div>`).join("")
+        : `<div class="card empty">No open projects from other users yet.</div>`}
+    </div>`;
+  if (window.FH_activeWork) FH_activeWork(FH.$("#activeWork"));
+});
+
+</script>
+</body>
+</html>

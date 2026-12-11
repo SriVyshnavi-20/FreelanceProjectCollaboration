@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Active Work — FreelanceHub</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="vendor/socket.io.min.js"></script>
+  <script src="app.js"></script>
+</head>
+<body>
+<script>
+FH.page({ nav: "work", title: "Active Work" }, async (el) => {
+  el.innerHTML = `<div class="page-head"><div><h2>Active work</h2><p>Projects with an accepted collaborator — track progress, share files and see AI risk predictions.</p></div></div><div id="list"></div>`;
+  const { workspaces } = await FH.api("/api/workspaces");
+  FH.$("#list").innerHTML = workspaces.length ? `<div class="work-grid">${workspaces.map(FH.workCard).join("")}</div>`
+    : `<div class="card empty">No active projects yet.<br>When a request is accepted, a shared workspace opens here.<br><br><a class="btn btn-primary" href="browse.html">Find work</a> <a class="btn btn-ghost" href="post-project.html">Post a project</a></div>`;
+});
+
+</script>
+</body>
+</html>

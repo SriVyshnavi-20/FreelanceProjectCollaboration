@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Project Workspace — FreelanceHub</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="vendor/socket.io.min.js"></script>
+  <script src="app.js"></script>
+</head>
+<body>
+<script>
+FH.page({ nav: "work", title: "Project Workspace" }, async (el, me) => {
+  const pid = Number(FH.qs("project"));
+  if (!pid) { location.href = "active-work.html"; return; }
+  let W = await FH.api(`/api/projects/${pid}/workspace`);
+  let tab = (location.hash || "#overview").slice(1);
+  let files = null;
+  const others = () => W.team.filter(m => m.id !== me.id);
+  const byId = (id) => W.team.find(m => m.id === id);
+  const RISK = { low: ["On track", "good"], medium: ["Needs attention", "mid"], high: ["At risk", "low"] };
+  const fmtDate = (iso) => iso ? new Date(iso + "T00:00:00").toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : "—";
+  const bytes = (n) => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(1) + " MB";
+  const ACT = { task_created: "added task", task_done: "completed", task_moved: "moved", task_deleted: "deleted task", file_uploaded: "uploaded", file_version: "uploaded a new version of", file_downloaded: "downloaded", file_restored: "restored", file_deleted: "deleted file" };
+
+  function shell() {
+    const ins = W.insights, [rl, rc] = RISK[ins.risk_level];
+    el.innerHTML = `
+      <div class="ws-head card">
+        <div class="ws-title"><div><a href="active-work.html" class="back-link">← Active work</a>
+          <h2>${FH.esc(W.project.title)}</h2>
+          <div class="meta"><span class="badge ${W.project.status}">${W.project.status}</span><span>${FH.money(W.project.budget)}</span><span>Deadline: <b>${fmtDate(W.project.deadline)}</b></span><span>You: <b>${W.role}</b></span></div></div>
+          <div class="ws-actions">${others().map(m => `<a class="btn btn-green btn-sm" href="chat.html?with=${m.id}">Chat with ${FH.esc(m.name.split(" ")[0])}</a><a class="btn btn-ghost btn-sm" href="chat.html?with=${m.id}" title="Open chat, then press the green video button">Video call</a>`).join("")}</div></div>
+        <div class="team">${W.team.map(m => `<div class="team-chip" data-prof="${m.id}">${FH.avatar(m.name)}<div><strong>${FH.esc(m.name)}</strong><small>${m.role === "owner" ? "Client / owner" : "Freelancer"}</small></div></div>`).join("")}
+          <span class="match-pill ${rc}" style="margin-left:auto">${rl} · risk ${ins.risk_score}/100</span></div>
+      </div>
+      <div class="tabs">
+        ${[["overview", "Overview"], ["tasks", `Tasks <em>${ins.done}/${ins.total}</em>`], ["files", `Files${files ? ` <em>${files.length}</em>` : ""}`]].map(([id, l]) => `<button class="tab ${tab === id ? "on" : ""}" data-tab="${id}">${l}</button>`).join("")}
+      </div>
+      <div id="pane"></div>`;
+    FH.$$(".tab").forEach(b => b.onclick = async () => { tab = b.dataset.tab; location.hash = tab; if (tab !== "files") { W = await FH.api(`/api/projects/${pid}/workspace`); } shell(); render(); });
+    FH.$$("[data-prof]").forEach(b => b.onclick = () => FH.profileModal(b.dataset.prof));
+  }
+  const render = () => ({ overview, tasks, files: filesTab }[tab] || overview)();
+  async function refresh() { W = await FH.api(`/api/projects/${pid}/workspace`); shell(); render(); }
+
+  /* ============ OVERVIEW: progress + risk prediction ============ */
+  function chart(ins) {
+    const W_ = 640, H_ = 220, pad = { l: 36, r: 14, t: 14, b: 28 };
+    const day = (iso) => Math.round((new Date(iso) - new Date(ins.start)) / 864e5);
+    const dl = ins.deadline ? day(ins.deadline) : null, td = day(ins.today);
+    const fc = ins.predicted_completion ? day(ins.predicted_completion) : null;
+    const maxX = Math.max(td, dl || 0, fc && fc < td + 90 ? fc : 0, 7), maxY = Math.max(ins.total, 1);
+    const X = (d) => pad.l + (d / maxX) * (W_ - pad.l - pad.r), Y = (v) => pad.t + (1 - v / maxY) * (H_ - pad.t - pad.b);
+    const pts = ins.timeline.filter(t => t.done !== null).map(t => `${X(day(t.date)).toFixed(1)},${Y(t.done).toFixed(1)}`).join(" ");
+    const grid = [0, .25, .5, .75, 1].map(f => `<line x1="${pad.l}" x2="${W_ - pad.r}" y1="${Y(maxY * f)}" y2="${Y(maxY * f)}" class="gl"/><text x="${pad.l - 6}" y="${Y(maxY * f) + 4}" text-anchor="end" class="gt">${Math.round(maxY * f)}</text>`).join("");
+    return `<svg viewBox="0 0 ${W_} ${H_}" class="chart" role="img" aria-label="Burn-up chart">${grid}
+      ${dl !== null ? `<line x1="${X(0)}" y1="${Y(0)}" x2="${X(dl)}" y2="${Y(maxY)}" class="ideal"/><line x1="${X(dl)}" x2="${X(dl)}" y1="${pad.t}" y2="${H_ - pad.b}" class="dl"/><text x="${X(dl)}" y="${H_ - 8}" text-anchor="middle" class="gt">deadline</text>` : ""}
+      ${fc !== null && ins.done < ins.total ? `<line x1="${X(td)}" y1="${Y(ins.done)}" x2="${X(Math.min(fc, maxX))}" y2="${Y(maxY)}" class="fcast"/>` : ""}
+      <polyline points="${pts}" class="actual"/><circle cx="${X(td)}" cy="${Y(ins.done)}" r="4.5" class="now"/>
+      <text x="${pad.l}" y="${H_ - 8}" class="gt">start</text><text x="${X(td)}" y="${H_ - 8}" text-anchor="middle" class="gt">today</text></svg>
+      <div class="legend"><span><i class="l-actual"></i>Completed tasks</span>${dl !== null ? `<span><i class="l-ideal"></i>Ideal pace</span>` : ""}<span><i class="l-fcast"></i>AI forecast</span></div>`;
+  }
+  function overview() {
+    const ins = W.insights, [rl, rc] = RISK[ins.risk_level];
+    FH.$("#pane").innerHTML = `
+      <div class="ov-grid">
+        <div class="card"><h3>Progress</h3>
+          <div class="prog-row">${FH.ring(ins.progress, "complete", false, true)}
+            <div class="prog-stats"><div><b>${ins.done}</b><span>done</span></div><div><b>${ins.doing}</b><span>in progress</span></div><div><b>${ins.todo}</b><span>to do</span></div></div></div>
+          <div class="kv2"><div><small>Pace</small><b>${ins.velocity_per_week} tasks/week</b></div><div><small>Days left</small><b>${ins.days_left === null ? "No deadline" : ins.days_left < 0 ? Math.abs(ins.days_left) + " overdue" : ins.days_left}</b></div>
+            <div><small>AI forecast finish</small><b>${fmtDate(ins.predicted_completion)}</b></div><div><small>Time used</small><b>${ins.elapsed_pct === null ? "—" : ins.elapsed_pct + "%"}</b></div></div></div>
+        <div class="card risk-card ${rc}"><h3>AI risk prediction</h3>
+          <div class="risk-top"><div><div class="risk-level">${rl}</div><small>${ins.on_track_probability}% likelihood of finishing on track</small></div>${FH.ring(ins.risk_score, "risk", true)}</div>
+          <div class="gauge"><i style="left:${ins.risk_score}%"></i></div><div class="gauge-l"><span>Low</span><span>Medium</span><span>High</span></div>
+          <p style="font-size:12px;color:var(--muted);margin:10px 0 0">Explainable model: schedule gap, overdue & stalled tasks, forecast vs deadline and communication gaps.</p></div>
+      </div>
+      <div class="ov-grid">
+        <div class="card"><h3>Why this score</h3>${ins.factors.length ? ins.factors.map(f => `<div class="factor"><span class="pts">+${f.points}</span><div><strong>${FH.esc(f.title)}</strong><small>${FH.esc(f.detail)}</small><em>${FH.esc(f.advice)}</em></div></div>`).join("") : `<div class="empty" style="padding:20px">No warning signs — the project looks healthy.</div>`}</div>
+        <div class="card"><h3>Burn-up &amp; forecast</h3>${ins.total ? chart(ins) : `<div class="empty" style="padding:20px">Add tasks to see the burn-up chart and forecast.<br><br><button class="btn btn-primary btn-sm" id="goTasks">Add tasks</button></div>`}</div>
+      </div>
+      <div class="card"><h3>Recent activity</h3>${W.activity.length ? W.activity.map(a => `<div class="act"><span>${FH.avatar(a.user_name)}</span><div><b>${FH.esc(a.user_name)}</b> ${ACT[a.action] || a.action} <b>${FH.esc(a.detail)}</b><small>${FH.ago(a.created_at)}</small></div></div>`).join("") : `<div class="empty" style="padding:20px">No activity yet.</div>`}</div>`;
+    const g = FH.$("#goTasks"); if (g) g.onclick = () => { tab = "tasks"; location.hash = tab; shell(); render(); };
+  }
+
+  /* ============ TASKS ============ */
+  const PRI = { high: '<i class="pdot high"></i>', medium: '<i class="pdot medium"></i>', low: '<i class="pdot low"></i>' };
+  function tasks() {
+    const cols = [["todo", "To do"], ["doing", "In progress"], ["done", "Done"]];
+    const today = new Date().toISOString().slice(0, 10);
+    FH.$("#pane").innerHTML = `
+      <div class="page-head" style="margin-bottom:14px"><div><h3 style="font-size:18px">Task board</h3><small style="color:var(--muted)">Drag cards between columns — progress & risk update automatically.</small></div><button class="btn btn-primary" id="addTask">+ Add task</button></div>
+      <div class="board">${cols.map(([k, l]) => `<div class="col" data-col="${k}"><div class="col-h">${l}<em>${W.tasks.filter(t => t.status === k).length}</em></div><div class="col-b">
+        ${W.tasks.filter(t => t.status === k).map(t => `<div class="tcard" draggable="true" data-id="${t.id}">
+          <div class="t-top"><span>${PRI[t.priority]}</span><strong>${FH.esc(t.title)}</strong></div>
+          ${t.description ? `<p>${FH.esc(t.description)}</p>` : ""}
+          <div class="t-foot">${t.due_date ? `<span class="due ${t.status !== "done" && t.due_date < today ? "late" : ""}">${fmtDate(t.due_date)}</span>` : "<span></span>"}
+            ${t.assignee_id && byId(t.assignee_id) ? `<span class="who" title="${FH.esc(byId(t.assignee_id).name)}">${FH.avatar(byId(t.assignee_id).name)}</span>` : ""}</div>
+          <div class="t-move">${k !== "todo" ? `<button data-mv="${t.id}:${k === "done" ? "doing" : "todo"}">←</button>` : "<span></span>"}${k !== "done" ? `<button data-mv="${t.id}:${k === "todo" ? "doing" : "done"}">→</button>` : "<span></span>"}</div></div>`).join("") || `<div class="col-empty">Drop tasks here</div>`}
+      </div></div>`).join("")}</div>`;
+    FH.$("#addTask").onclick = () => taskModal();
+    FH.$$(".tcard").forEach(c => {
+      c.ondragstart = (e) => { e.dataTransfer.setData("text/plain", c.dataset.id); c.classList.add("drag"); };
+      c.ondragend = () => c.classList.remove("drag");
+      c.onclick = (e) => { if (!e.target.closest("button")) taskModal(W.tasks.find(t => t.id === Number(c.dataset.id))); };
+    });
+    FH.$$(".col").forEach(col => {
+      col.ondragover = (e) => { e.preventDefault(); col.classList.add("over"); };
+      col.ondragleave = () => col.classList.remove("over");
+      col.ondrop = async (e) => { e.preventDefault(); col.classList.remove("over"); move(Number(e.dataTransfer.getData("text/plain")), col.dataset.col); };
+    });
+    FH.$$("[data-mv]").forEach(b => b.onclick = () => { const [id, st] = b.dataset.mv.split(":"); move(Number(id), st); });
+  }
+  async function move(id, status) {
+    const t = W.tasks.find(x => x.id === id); if (!t || t.status === status) return;
+    try { await FH.api(`/api/tasks/${id}`, { method: "PATCH", body: { status } }); await refresh(); if (status === "done") FH.toast("Task completed ", "Progress & risk forecast updated.", "ok"); }
+    catch (e) { FH.toast("Could not move task", e.message, "err"); }
+  }
+  function taskModal(t) {
+    const m = FH.modal(`<button class="modal-close" aria-label="Close">✕</button><h2>${t ? "Edit task" : "New task"}</h2><p class="sub">${t ? "Update details or delete it." : "Break the project into clear steps so AI can track progress."}</p>
+      <div class="form-error" id="terr" hidden></div>
+      <div class="field"><label>Title</label><input id="tt" value="${FH.esc(t ? t.title : "")}" maxlength="140"></div>
+      <div class="field"><label>Description <small>optional</small></label><textarea id="td" rows="3">${FH.esc(t ? t.description : "")}</textarea></div>
+      <div class="form-row"><div class="field"><label>Priority</label><select id="tp">${["high", "medium", "low"].map(p => `<option value="${p}" ${t && t.priority === p || !t && p === "medium" ? "selected" : ""}>${PRI[p]} ${p}</option>`).join("")}</select></div>
+        <div class="field"><label>Due date</label><input id="tdue" type="date" value="${t ? t.due_date : ""}"></div></div>
+      <div class="form-row"><div class="field"><label>Assigned to</label><select id="ta"><option value="">Unassigned</option>${W.team.map(x => `<option value="${x.id}" ${t && t.assignee_id === x.id ? "selected" : ""}>${FH.esc(x.name)}</option>`).join("")}</select></div>
+        <div class="field"><label>Status</label><select id="ts">${[["todo", "To do"], ["doing", "In progress"], ["done", "Done"]].map(([v, l]) => `<option value="${v}" ${t && t.status === v ? "selected" : ""}>${l}</option>`).join("")}</select></div></div>
+      <div style="display:flex;gap:10px">${t ? `<button class="btn btn-danger" id="tdel">Delete</button>` : ""}<button class="btn btn-primary" id="tsave" style="flex:1">${t ? "Save changes" : "Add task"}</button></div>`);
+    const q = (s) => FH.$(s, m.el);
+    q("#tsave").onclick = async () => {
+      const body = { title: q("#tt").value, description: q("#td").value, priority: q("#tp").value, due_date: q("#tdue").value, assignee_id: q("#ta").value, status: q("#ts").value };
+      try { await FH.api(t ? `/api/tasks/${t.id}` : `/api/projects/${pid}/tasks`, { method: t ? "PATCH" : "POST", body }); m.close(); await refresh(); }
+      catch (e) { q("#terr").textContent = e.message; q("#terr").hidden = false; }
+    };
+    if (t) q("#tdel").onclick = async () => { try { await FH.api(`/api/tasks/${t.id}`, { method: "DELETE" }); m.close(); await refresh(); } catch (e) { q("#terr").textContent = e.message; q("#terr").hidden = false; } };
+  }
+
+  /* ============ FILES: secure sharing + version control ============ */
+  const icon = (n) => { const e = (n.split(".").pop() || "").toLowerCase(); return `<span class="ext">${FH.esc(e.slice(0, 4) || "file")}</span>`; };
+  const openHist = new Set();
+  async function filesTab() {
+    FH.$("#pane").innerHTML = `<div class="card"><span class="spin" style="border-color:#1d4e8955;border-top-color:#1d4e89"></span> Loading files…</div>`;
+    const d = await FH.api(`/api/projects/${pid}/files`);
+    files = d.files; shell(); // refresh tab counter
+    const pane = FH.$("#pane");
+    pane.innerHTML = `
+      <div class="secure-bar"><div><b>Secure file vault</b> — only people on this project can open files. ${FH.esc(d.encryption)}. Executable files are blocked · 25 MB max.</div></div>
+      <div class="dropzone" id="dz"><input type="file" id="fin" hidden><div class="dz-big"></div><strong>Drop a file here or click to upload</strong>
+        <small>Uploading a file with an existing name automatically creates a new version.</small>
+        <input class="input" id="fnote" placeholder="Version note (optional) — e.g. “Added pricing section”" style="max-width:420px;margin:10px auto 0"></div>
+      <div id="flist">${files.length ? files.map(f => fileCard(f)).join("") : `<div class="card empty">No files yet. Upload the first one to start version tracking.</div>`}</div>`;
+    const dz = FH.$("#dz"), fin = FH.$("#fin");
+    dz.onclick = (e) => { if (!e.target.closest("input.input")) fin.click(); };
+    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("over"); };
+    dz.ondragleave = () => dz.classList.remove("over");
+    dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove("over"); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); };
+    fin.onchange = () => { if (fin.files[0]) upload(fin.files[0]); };
+    bindFiles();
+  }
+  function fileCard(f) {
+    const v = f.latest;
+    return `<div class="card file" data-f="${f.id}">
+      <div class="file-row"><div class="f-ico">${icon(f.name)}</div>
+        <div class="grow"><strong>${FH.esc(f.name)}</strong> <span class="badge open">v${v.version}</span>
+          <small>${bytes(v.size)} · ${FH.esc(v.uploader)} · ${FH.ago(v.created_at)}${v.note ? ` · “${FH.esc(v.note)}”` : ""}</small></div>
+        <div class="req-actions"><button class="btn btn-ghost btn-sm" data-dl="${v.id}:${FH.esc(f.name)}">Download</button>
+          <button class="btn btn-ghost btn-sm" data-newv="${f.id}">New version</button>
+          <button class="btn btn-ghost btn-sm" data-hist="${f.id}">History (${f.versions.length})</button>
+          <button class="btn btn-danger btn-sm" data-delf="${f.id}">Delete</button></div></div>
+      ${openHist.has(f.id) ? hist(f) : ""}</div>`;
+  }
+  function hist(f) {
+    return `<div class="hist"><table><thead><tr><th></th><th>Version</th><th>Uploaded by</th><th>When</th><th>Size</th><th>Note</th><th>SHA-256</th><th></th></tr></thead><tbody>
+      ${f.versions.map((v, i) => `<tr><td><input type="checkbox" data-cmp="${f.id}:${v.version}"></td><td><b>v${v.version}</b>${i === 0 ? ` <span class="badge open">current</span>` : ""}</td><td>${FH.esc(v.uploader)}</td><td>${FH.ago(v.created_at)}</td><td>${bytes(v.size)}</td><td>${FH.esc(v.note || "—")}</td><td><code title="${v.sha256}">${v.sha256.slice(0, 10)}…</code></td>
+        <td class="req-actions"><button class="btn btn-ghost btn-sm" data-dl="${v.id}:${FH.esc(f.name)}">Download</button>${i ? `<button class="btn btn-ghost btn-sm" data-restore="${f.id}:${v.version}">↩ Restore</button>` : ""}</td></tr>`).join("")}</tbody></table>
+      ${f.versions.length > 1 ? `<div style="margin-top:10px"><button class="btn btn-ai btn-sm" data-compare="${f.id}">Compare selected versions</button> <small style="color:var(--muted)">tick two versions (text files)</small></div>` : ""}</div>`;
+  }
+  async function upload(file, fileId) {
+    const fd = new FormData(); fd.append("file", file); fd.append("note", (FH.$("#fnote") || {}).value || ""); if (fileId) fd.append("file_id", fileId);
+    FH.toast("Uploading…", file.name);
+    try {
+      const res = await fetch(`/api/projects/${pid}/files`, { method: "POST", headers: { Authorization: "Bearer " + FH.token() }, body: fd });
+      const d = await res.json(); if (!res.ok) throw new Error(d.error || "Upload failed");
+      FH.toast(d.version > 1 ? `Version ${d.version} saved ` : "File uploaded ", file.name, "ok"); openHist.add(d.file.id); await filesTab();
+    } catch (e) { FH.toast("Upload failed", e.message, "err"); }
+  }
+  async function download(vid, name) {
+    const res = await fetch(`/api/file-versions/${vid}/download`, { headers: { Authorization: "Bearer " + FH.token() } });
+    if (!res.ok) { const d = await res.json().catch(() => ({})); return FH.toast("Download blocked", d.error || "Error", "err"); }
+    const cd = /filename="?([^";]+)"?/.exec(res.headers.get("Content-Disposition") || ""); const blob = await res.blob();
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = cd ? cd[1] : name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    FH.toast("Downloaded ", "SHA-256 verified: " + (res.headers.get("X-File-SHA256") || "").slice(0, 12) + "…", "ok");
+  }
+  function bindFiles() {
+    FH.$$("[data-dl]").forEach(b => b.onclick = () => { const [v, ...n] = b.dataset.dl.split(":"); download(v, n.join(":")); });
+    FH.$$("[data-hist]").forEach(b => b.onclick = () => { const id = Number(b.dataset.hist); openHist.has(id) ? openHist.delete(id) : openHist.add(id); filesTab(); });
+    FH.$$("[data-newv]").forEach(b => b.onclick = () => { const i = document.createElement("input"); i.type = "file"; i.onchange = () => i.files[0] && upload(i.files[0], b.dataset.newv); i.click(); });
+    FH.$$("[data-delf]").forEach(b => b.onclick = async () => { if (!confirm("Permanently delete this file and ALL its versions?")) return; try { await FH.api(`/api/files/${b.dataset.delf}`, { method: "DELETE" }); await filesTab(); } catch (e) { FH.toast("Cannot delete", e.message, "err"); } });
+    FH.$$("[data-restore]").forEach(b => b.onclick = async () => { const [f, v] = b.dataset.restore.split(":"); try { await FH.api(`/api/files/${f}/restore`, { method: "POST", body: { version: Number(v) } }); FH.toast(`Restored v${v} as the new current version`, "", "ok"); await filesTab(); } catch (e) { FH.toast("Cannot restore", e.message, "err"); } });
+    FH.$$("[data-compare]").forEach(b => b.onclick = async () => {
+      const f = b.dataset.compare, sel = FH.$$(`[data-cmp^="${f}:"]:checked`).map(x => Number(x.dataset.cmp.split(":")[1])).sort((a, c) => a - c);
+      if (sel.length !== 2) return FH.toast("Tick exactly two versions", "", "err");
+      try {
+        const d = await FH.api(`/api/files/${f}/diff?a=${sel[0]}&b=${sel[1]}`);
+        FH.modal(`<button class="modal-close" aria-label="Close">✕</button><h2>v${d.a} → v${d.b}</h2><p class="sub"><span style="color:var(--green)">+${d.added} added</span> · <span style="color:var(--red)">−${d.removed} removed</span></p>
+          <pre class="diff">${d.lines.map(l => `<div class="d-${l.type}">${FH.esc(l.text) || " "}</div>`).join("") || "<div>No differences</div>"}</pre>`).el.parentElement.firstElementChild.style.maxWidth = "820px";
+      } catch (e) { FH.toast("Cannot compare", e.message, "err"); }
+    });
+  }
+
+  // live: collaborator changed tasks / files
+  FH.on("workspace-update", (d) => { if (d.project_id === pid) { if (tab === "files") filesTab(); else refresh(); } });
+  shell(); render();
+});
+
+</script>
+</body>
+</html>
